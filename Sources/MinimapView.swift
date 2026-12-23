@@ -125,15 +125,17 @@ struct SubScreenView: View {
 
             Spacer()
 
-            // Live preview toggle
+            // Live preview toggle (opt-in so users never see an unexpected Screen Recording prompt)
             Button {
-                store.previewEnabled.toggle()
-                if store.previewEnabled {
+                if !store.previewEnabled {
                     if !store.hasScreenRecording {
+                        store.showToast("实时缩略图仅作画面预览，不录音频、不联网")
                         store.requestScreenRecording()
-                    } else {
-                        store.captureSnapshotsIfNeeded()
                     }
+                    store.previewEnabled = true
+                    store.captureSnapshotsIfNeeded()
+                } else {
+                    store.previewEnabled = false
                 }
             } label: {
                 Image(systemName: (store.previewEnabled && store.hasScreenRecording) ? "eye.fill" : "eye.slash")
@@ -143,7 +145,7 @@ struct SubScreenView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(store.hasScreenRecording ? "开关画面实时预览" : "开启屏幕录制以显示实时缩略图")
+            .help(store.hasScreenRecording ? "开关副屏实时画面缩略图" : "可选：开启实时画面缩略图（仅截图预览，不录音频）")
 
             // Collapse to unobtrusive mini pill toggle
             Button {
@@ -197,27 +199,84 @@ struct SubScreenView: View {
         .padding(.vertical, 10)
     }
 
-    // MARK: - Permission Banner
+    // MARK: - Calm Permission Onboarding Card
 
     private var permissionBanner: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "hand.raised.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(.orange)
-            Text("需开启「辅助功能」才能拖动/拉回窗口")
-                .font(.system(size: 11))
-                .foregroundStyle(.primary.opacity(0.9))
-            Spacer()
-            Button("去授权") {
-                store.requestAccessibility()
+        Group {
+            if store.dismissedPermissionCard {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.open")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Text("尚未授权 · 当前为只读浏览模式")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("去授权") {
+                        store.requestAccessibility()
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(Color.primary.opacity(0.04))
+            } else {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.accentColor)
+                        Text("仅需 1 项系统权限即可跨屏拖动窗口")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text("纯本地 · 无录音 · 开源")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    }
+
+                    Text(store.isMacOS27OrLater
+                         ? "macOS 27 提示「覆盖系统与 App 防护」属系统对该权限的统一免责声明。SubScreen 不读消息/照片/文件、不录音频、不联网，授权一次长期有效。"
+                         : "请在「隐私与安全性 → 辅助功能」中打开 SubScreen 开关。仅用于移动窗口，不读隐私数据、不录音频、不联网，授权一次长期有效。")
+                        .font(.system(size: 10.2))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .lineSpacing(1.5)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            store.requestAccessibility()
+                        } label: {
+                            Text("立即授权")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 3.5)
+                                .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color.accentColor))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button("稍后再说") {
+                            store.dismissedPermissionCard = true
+                        }
+                        .font(.system(size: 10.5))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+
+                        Spacer()
+                    }
+                    .padding(.top, 1)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Color.accentColor.opacity(0.08))
             }
-            .font(.system(size: 11, weight: .semibold))
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.accentColor)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(Color.orange.opacity(0.12))
     }
 
     // MARK: - Spatial Minimap
@@ -229,19 +288,10 @@ struct SubScreenView: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
-                if !store.hasScreenRecording && store.previewEnabled {
-                    Button("开启实时画面") {
-                        store.requestScreenRecording()
-                    }
-                    .font(.system(size: 10, weight: .medium))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.accentColor)
-                } else {
-                    Text("\(store.screens.count) 块屏幕")
-                        .font(.system(size: 10))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                }
+                Text("\(store.screens.count) 块屏幕")
+                    .font(.system(size: 10))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
             }
 
             DualScreenMinimap(store: store)

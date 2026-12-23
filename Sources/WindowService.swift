@@ -15,8 +15,13 @@ final class WindowStore: ObservableObject {
     @Published var snapshots: [CGDirectDisplayID: NSImage] = [:]
     @Published var hasAccessibility: Bool = false
     @Published var hasScreenRecording: Bool = false
-    @Published var previewEnabled: Bool = true
+    @Published var previewEnabled: Bool = false
+    @Published var dismissedPermissionCard: Bool = false
     @Published var showAllWindows: Bool = false
+
+    var isMacOS27OrLater: Bool {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+    }
     @Published var isPinned: Bool = true {
         didSet { onPinChanged?(isPinned) }
     }
@@ -91,6 +96,7 @@ final class WindowStore: ObservableObject {
     }
 
     func requestAccessibility() {
+        dismissedPermissionCard = false
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
@@ -403,7 +409,7 @@ final class WindowStore: ObservableObject {
         }
     }
 
-    private func showToast(_ text: String) {
+    func showToast(_ text: String) {
         lastActionMessage = text
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             if self?.lastActionMessage == text {

@@ -60,7 +60,7 @@
 | **所见即所得跨屏拖拽** | 直接在小地图里按住窗口卡片从副屏拖进 MacBook 区域，松手即通过 AX API 移动真实窗口 |
 | **一键拉回 / 全部拉回** | 副屏任务列表支持单个「拉回主屏」与顶部「全部拉回」，自动错位铺开、适配主屏尺寸并前置聚焦 |
 | **最小化 & 迷你胶囊** | 支持原生黄色按钮最小化到程序坞，也支持点击折叠按钮收缩为 `196×38` 半透明迷你胶囊（可拖动到屏幕角落不遮挡视野，双击/点展开恢复） |
-| **可选实时画面预览** | 基于 `ScreenCaptureKit`，开启「屏幕录制」权限后每 1.5 秒轻量刷新缩略图；折叠或隐藏后自动停采，节省资源 |
+| **可选实时画面预览** | 基于 `ScreenCaptureKit`，**默认关闭、按需点击眼睛图标才请求权限**；不录音频、不联网，折叠或隐藏后自动停采 |
 | **全局快捷键** | `⌃⌥M`（Control + Option + M）随时呼出 / 隐藏，隐藏时停止轮询（CPU 接近 0） |
 | **超轻量零依赖** | 纯 Swift + AppKit / SwiftUI / Carbon / ScreenCaptureKit，无 Electron、无账号、无遥测、无联网 |
 
@@ -70,7 +70,7 @@
 
 ### 方式一：下载安装包（推荐）
 
-1. 前往 [**Releases**](https://github.com/AmazingJie666/SubScreen/releases/latest) 下载 `SubScreen-1.0.0-arm64.dmg`；
+1. 前往 [**Releases**](https://github.com/AmazingJie666/SubScreen/releases/latest) 下载 `SubScreen-1.0.1-arm64.dmg`；
 2. 打开 DMG，将 `SubScreen.app` 拖入 `/Applications`（应用程序）文件夹；
 3. 首次启动由于为本地开源自签名包，若系统提示「无法验证开发者」，请执行以下任一操作：
    - **系统设置 → 隐私与安全性 → 底部点「仍要打开」**；或在终端运行：
@@ -86,25 +86,33 @@
 ```bash
 git clone https://github.com/AmazingJie666/SubScreen.git
 cd SubScreen
-./build.sh            # 生成 build/SubScreen.app
-./build.sh --dmg      # 同时打包 dist/SubScreen-1.0.0-arm64.dmg 与 SHA256
+./build.sh --setup-local-cert   # 可选（推荐）：一次性创建本地固定签名证书，后续重编不掉权限
+./build.sh                      # 生成 build/SubScreen.app（自动复用固定证书）
+./build.sh --dmg                # 同时打包 dist/SubScreen-1.0.1-arm64.dmg 与 SHA256
 cp -R build/SubScreen.app /Applications/
 open /Applications/SubScreen.app
 ```
 
+> **提示**：执行 `--setup-local-cert` 后，打开「钥匙串访问」→ 双击 `SubScreen Local Dev` → 展开「信任」→ 将「代码签名」设为 **始终信任**。此后每次改代码重编覆盖安装，macOS 都能识别为同一个 App，无需反复重新授权。
+
 ---
 
-## 首次使用权限说明
+## 首次使用权限说明（含 macOS 27 说明）
 
-macOS 的 TCC 安全机制要求由用户手动授权：
+macOS 的 TCC 安全机制要求由用户手动授权（**授权一次后长期有效**）：
 
 | 权限 | 是否必选 | 用途 |
 | --- | :---: | --- |
-| **辅助功能 (Accessibility)** | **必选** | 读取窗口精确句柄，将副屏窗口移动 / 拉回主屏并前置聚焦 |
-| **屏幕录制 (Screen Recording)** | 可选 | 仅用于在小地图背景叠加副屏实时画面缩略图；不开启也能正常按图标 + 标题拖拽窗口 |
+| **辅助功能 / 覆盖系统与 App 防护** | **必选** | 跨屏移动、适配尺寸与前置聚焦副屏窗口 |
+| **屏幕录制（默认关闭）** | 可选 | **仅在你主动点击眼睛图标后**才会申请，用于叠加副屏画面缩略图；**不会录制音频** |
 
-> **如何开启**：启动后点击浮窗顶部橙色提示条的「去授权」，在 **系统设置 → 隐私与安全性 → 辅助功能** 中打开「副屏小窗」开关即可。若列表里未出现，可直接将 `/Applications/SubScreen.app` 拖入列表。  
-> **提示**：每次重新编译覆盖安装新版本后，macOS 可能会重置辅助功能授权，只需关闭再重新打开一次开关。
+### 关于 macOS 27 的红色安全警告
+在 **macOS 27+** 中，Apple 将传统「辅助功能」拆分为两项，所有窗口管理工具（Rectangle、AltTab、BetterDisplay、SubScreen 等）都会触发 **「允许覆盖系统与 App 防护（System & App Protection Override）」** 的红色警告：
+- 警告中提到的“消息、邮件、照片、浏览记录”是 macOS 对该权限**理论最大能力**的统一免责声明，**不代表 SubScreen 读取了这些数据**；
+- SubScreen **纯本地运行、无联网、无遥测、无录音/麦克风权限**，全部源码仅 ~600 行 Swift 公开可查；
+- 如果你只想让它移动某几个固定软件，也可以在授权页面中选择 **「选择 App」** 来缩小授权范围。
+
+> **为什么以前重编会掉权限？**：默认的临时签名（`codesign --sign -`）每次编译哈希都不同。使用上方的 `./build.sh --setup-local-cert` 固定本地签名证书（或使用 Apple Developer ID 签名）后，升级覆盖就不会再丢权限。
 
 ---
 

@@ -32,7 +32,7 @@ When you switch your external monitor input to Windows or a console, SubScreen g
 - **Direct Drag & Drop**: Drag any window card from your external display directly into your MacBook screen via macOS Accessibility API (`AXUIElement`).
 - **One-Click Pull Back**: Pull individual windows or all secondary-screen windows onto your main display with automatic resizing and cascading.
 - **Minimize & Mini-Pill Collapse**: Native yellow minimize button plus a one-click collapse toggle that shrinks the floating panel into a draggable `196×38` mini-pill (`⌃⌥M` to toggle anytime).
-- **Optional Live Thumbnails**: Uses `ScreenCaptureKit` to overlay low-overhead snapshots of your displays (stops automatically when hidden or collapsed).
+- **Optional Live Thumbnails (Off by Default)**: Uses `ScreenCaptureKit` only after you click the eye icon—zero surprise Screen Recording prompts, no audio capture, pauses when hidden or collapsed.
 - **Zero Bloat**: Pure Swift/AppKit/SwiftUI. No Electron, no accounts, no telemetry, no background daemon.
 
 <p align="center">
@@ -42,7 +42,7 @@ When you switch your external monitor input to Windows or a console, SubScreen g
 ## Quick Start
 
 ### Option 1: Download DMG
-1. Download `SubScreen-1.0.0-arm64.dmg` from [Releases](https://github.com/AmazingJie666/SubScreen/releases/latest).
+1. Download `SubScreen-1.0.1-arm64.dmg` from [Releases](https://github.com/AmazingJie666/SubScreen/releases/latest).
 2. Drag `SubScreen.app` into `/Applications`.
 3. Because the app is ad-hoc signed, remove quarantine if macOS warns on first launch:
    ```bash
@@ -54,15 +54,17 @@ Requires macOS Command Line Tools (`swiftc`):
 ```bash
 git clone https://github.com/AmazingJie666/SubScreen.git
 cd SubScreen
+./build.sh --setup-local-cert   # Optional (free): keep permissions across rebuilds
 ./build.sh --dmg
 cp -R build/SubScreen.app /Applications/
 open /Applications/SubScreen.app
 ```
 
-## Permissions
+## Permissions (Including macOS 27)
 
-- **Accessibility (Required)**: Enables moving, resizing, and focusing windows across displays.
-- **Screen Recording (Optional)**: Enables live display preview thumbnails inside the minimap.
+- **Accessibility / System & App Protection Override (Required)**: Moves, resizes, and focuses windows across displays. On **macOS 27+**, Apple shows a broad red disclaimer listing Messages/Mail/Photos for any app requesting window control; SubScreen is local-only, records **no audio**, makes **no network requests**, and is fully open source.
+- **Screen Recording (Optional, Off by Default)**: Only requested if you click the eye icon for live minimap thumbnails. No audio is captured.
+- **Keeping permissions across rebuilds (free)**: Run `./build.sh --setup-local-cert` once and mark `SubScreen Local Dev` as **Always Trust** for Code Signing in Keychain Access. Subsequent rebuilds keep the same signing identity so macOS doesn't reset permissions.
 
 ## License
 
