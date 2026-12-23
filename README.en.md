@@ -1,0 +1,69 @@
+<div align="center">
+
+<img src="assets/icon.png" width="112" height="112" alt="SubScreen App Icon" />
+
+# SubScreen
+
+**Drag stray windows from your external display straight back to your MacBook.**
+
+A tiny (~1.1 MB with Retina icon), native Swift macOS menu bar utility with zero paywalls.  
+When you switch your external monitor input to Windows or a console, SubScreen gives you a clean floating minimap on your MacBook to see, drag, or pull windows back—and collapses into a tiny mini-pill so it never blocks your view.
+
+[中文文档](README.md) · [Latest Release](https://github.com/AmazingJie666/SubScreen/releases/latest) · [Quick Start](#-quick-start)
+
+<p>
+  <img src="https://img.shields.io/badge/macOS-14%2B-111318?style=flat-square&logo=apple&logoColor=white" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/Apple_Silicon-arm64-0A84FF?style=flat-square" alt="Apple Silicon" />
+  <img src="https://img.shields.io/badge/Swift-Native-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift Native" />
+  <img src="https://img.shields.io/badge/License-MIT-6E7681?style=flat-square" alt="MIT License" />
+</p>
+
+</div>
+
+---
+
+<p align="center">
+  <img src="assets/hero.jpg" width="100%" alt="SubScreen Hero Banner" />
+</p>
+
+## Features
+
+- **Proportional Dual-Screen Minimap**: Mirrors your exact macOS display layout and resolution ratios.
+- **Direct Drag & Drop**: Drag any window card from your external display directly into your MacBook screen via macOS Accessibility API (`AXUIElement`).
+- **One-Click Pull Back**: Pull individual windows or all secondary-screen windows onto your main display with automatic resizing and cascading.
+- **Minimize & Mini-Pill Collapse**: Native yellow minimize button plus a one-click collapse toggle that shrinks the floating panel into a draggable `196×38` mini-pill (`⌃⌥M` to toggle anytime).
+- **Optional Live Thumbnails**: Uses `ScreenCaptureKit` to overlay low-overhead snapshots of your displays (stops automatically when hidden or collapsed).
+- **Zero Bloat**: Pure Swift/AppKit/SwiftUI. No Electron, no accounts, no telemetry, no background daemon.
+
+<p align="center">
+  <img src="assets/ui-showcase.png" width="100%" alt="SubScreen UI Showcase" />
+</p>
+
+## Quick Start
+
+### Option 1: Download DMG
+1. Download `SubScreen-1.0.0-arm64.dmg` from [Releases](https://github.com/AmazingJie666/SubScreen/releases/latest).
+2. Drag `SubScreen.app` into `/Applications`.
+3. Because the app is ad-hoc signed, remove quarantine if macOS warns on first launch:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/SubScreen.app
+   ```
+
+### Option 2: Build from Source (No Xcode Required)
+Requires macOS Command Line Tools (`swiftc`):
+```bash
+git clone https://github.com/AmazingJie666/SubScreen.git
+cd SubScreen
+./build.sh --dmg
+cp -R build/SubScreen.app /Applications/
+open /Applications/SubScreen.app
+```
+
+## Permissions
+
+- **Accessibility (Required)**: Enables moving, resizing, and focusing windows across displays.
+- **Screen Recording (Optional)**: Enables live display preview thumbnails inside the minimap.
+
+## License
+
+[MIT](LICENSE)
