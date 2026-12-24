@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SubScreenView: View {
     @ObservedObject var store: WindowStore
+    @ObservedObject var blackout: BlackoutManager
 
     var body: some View {
         Group {
@@ -15,37 +16,55 @@ struct SubScreenView: View {
         .background(VisualEffectBackground(material: .popover, blendingMode: .behindWindow))
     }
 
+    // MARK: - Collapsed Mini Pill
+
     private var collapsedPillView: some View {
-        HStack(spacing: 8) {
+        let hasBlackout = !blackout.blackedOutIDs.isEmpty
+        return HStack(spacing: 7) {
             HStack(spacing: 2) {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(Color.primary.opacity(0.85))
                     .frame(width: 8, height: 6)
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color.accentColor)
+                    .fill(hasBlackout ? Color.indigo : Color.accentColor)
                     .frame(width: 8, height: 6)
             }
 
             let extCount = store.externalWindows.count
-            Text(extCount > 0 ? "副屏 \(extCount)" : "副屏空")
+            Text(hasBlackout ? "已黑屏 \(blackout.blackedOutIDs.count)" : (extCount > 0 ? "副屏 \(extCount)" : "副屏空"))
                 .font(.system(size: 11.5, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(extCount > 0 ? Color.primary : Color.secondary)
+                .foregroundStyle(hasBlackout ? Color.indigo : (extCount > 0 ? Color.primary : Color.secondary))
 
             Spacer(minLength: 4)
 
-            if extCount > 0 {
+            if hasBlackout {
                 Button {
-                    store.pullAllToMain()
+                    blackout.restoreAll()
+                    store.showToast("已恢复全部屏幕亮屏")
                 } label: {
-                    Image(systemName: "arrow.down.left.circle.fill")
-                        .font(.system(size: 13))
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("恢复所有屏幕亮屏 (⌃⌥B)")
+            }
+
+            if store.screens.count == 2 {
+                Button {
+                    store.swapScreens(store.screens[0], store.screens[1])
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("一键将副屏全部窗口拉回主屏")
+                .help("一键互换两屏窗口")
             }
 
             Button {
@@ -62,12 +81,14 @@ struct SubScreenView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .frame(width: 196, height: 38)
+        .frame(width: hasBlackout ? 234 : 214, height: 38)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             store.isCollapsed = false
         }
     }
+
+    // MARK: - Expanded View
 
     private var expandedView: some View {
         VStack(spacing: 0) {
@@ -81,8 +102,8 @@ struct SubScreenView: View {
 
             minimapSection
                 .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
+                .padding(.top, 11)
+                .padding(.bottom, 9)
 
             Divider().opacity(0.2)
 
@@ -90,14 +111,13 @@ struct SubScreenView: View {
 
             footerBar
         }
-        .frame(minWidth: 380, minHeight: 330)
+        .frame(minWidth: 420, minHeight: 350)
     }
 
     // MARK: - Header
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
-            // Minimal Bauhaus dual-screen emblem
+        HStack(spacing: 7) {
             HStack(spacing: 2) {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(Color.primary.opacity(0.85))
@@ -106,7 +126,7 @@ struct SubScreenView: View {
                     .fill(Color.accentColor)
                     .frame(width: 9, height: 7)
             }
-            .padding(.trailing, 2)
+            .padding(.trailing, 1)
 
             Text("副屏小窗")
                 .font(.system(size: 13, weight: .semibold))
@@ -114,7 +134,7 @@ struct SubScreenView: View {
 
             let extCount = store.externalWindows.count
             Text(extCount > 0 ? "副屏 \(extCount)" : "副屏空")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 10, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(extCount > 0 ? Color.white : Color.secondary)
                 .padding(.horizontal, 6)
@@ -125,7 +145,28 @@ struct SubScreenView: View {
 
             Spacer()
 
-            // Live preview toggle (opt-in so users never see an unexpected Screen Recording prompt)
+            // Screen Blackout popover button
+            let hasBlackout = !blackout.blackedOutIDs.isEmpty
+            Button {
+                store.showBlackoutPopover.toggle()
+            } label: {
+                Image(systemName: hasBlackout ? "moon.fill" : "moon")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(hasBlackout ? Color.indigo : Color.secondary)
+                    .frame(width: 24, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(hasBlackout ? Color.indigo.opacity(0.16) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(hasBlackout ? "屏幕黑屏控制（已有屏幕黑屏，点击管理 / 恢复）" : "选择某块屏幕黑屏省电 (⌃⌥B)")
+            .popover(isPresented: $store.showBlackoutPopover, arrowEdge: .bottom) {
+                BlackoutPopoverView(store: store, blackout: blackout)
+            }
+
+            // Live preview toggle (opt-in)
             Button {
                 if !store.previewEnabled {
                     if !store.hasScreenRecording {
@@ -173,30 +214,67 @@ struct SubScreenView: View {
             .buttonStyle(.plain)
             .help(store.isPinned ? "已置顶浮窗" : "置顶浮窗")
 
-            // Pull all button
+            // Swap windows button
+            swapButton
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+    }
+
+    @ViewBuilder
+    private var swapButton: some View {
+        if store.screens.count == 2 {
+            let a = store.screens[0]
+            let b = store.screens[1]
             Button {
-                store.pullAllToMain()
+                store.swapScreens(a, b)
             } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.down.left.circle.fill")
-                        .font(.system(size: 11))
-                    Text("全部拉回")
-                        .font(.system(size: 11, weight: .medium))
+                HStack(spacing: 3.5) {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("互换")
+                        .font(.system(size: 11, weight: .semibold))
                 }
-                .foregroundStyle(extCount > 0 ? Color.white : Color.secondary)
+                .foregroundStyle(.white)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3.5)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(extCount > 0 ? Color.accentColor : Color.primary.opacity(0.08))
+                        .fill(Color.accentColor)
                 )
             }
             .buttonStyle(.plain)
-            .disabled(extCount == 0)
-            .help("把副屏上的所有窗口一键拉回 MacBook 主屏")
+            .help("一键互换「\(a.shortName)」与「\(b.shortName)」上的全部窗口（保留相对位置）")
+        } else if store.screens.count > 2 {
+            Menu {
+                ForEach(0..<store.screens.count, id: \.self) { i in
+                    ForEach((i + 1)..<store.screens.count, id: \.self) { j in
+                        let a = store.screens[i]
+                        let b = store.screens[j]
+                        Button("互换 \(a.shortName) ↔ \(b.shortName)") {
+                            store.swapScreens(a, b)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("互换")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.accentColor)
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("选择两块屏幕互换全部窗口")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 
     // MARK: - Calm Permission Onboarding Card
@@ -284,38 +362,98 @@ struct SubScreenView: View {
     private var minimapSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("直接拖动窗口卡片 → 移入主屏")
+                Text("直接拖动窗口卡片 → 移入目标屏幕")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("\(store.screens.count) 块屏幕")
-                    .font(.system(size: 10))
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
+                if !blackout.blackedOutIDs.isEmpty {
+                    Button {
+                        blackout.restoreAll()
+                        store.showToast("已恢复全部屏幕亮屏")
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "sun.max.fill")
+                                .font(.system(size: 9.5))
+                            Text("恢复亮屏")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text("\(store.screens.count) 块屏幕")
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                }
             }
 
-            DualScreenMinimap(store: store)
-                .frame(minHeight: 138, idealHeight: 168, maxHeight: 280)
+            DualScreenMinimap(store: store, blackout: blackout)
+                .frame(minHeight: 136, idealHeight: 162, maxHeight: 280)
         }
     }
 
-    // MARK: - Window List
+    // MARK: - Window List with Screen Filter + Move All to Target
 
     private var windowListSection: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(store.showAllWindows ? "全部窗口" : "副屏任务")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(store.showAllWindows ? "只看副屏" : "显示全部") {
-                    store.showAllWindows.toggle()
+            HStack(spacing: 6) {
+                // Segmented screen filter pills
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        filterPill(title: "全部 \(store.windows.count)", isSelected: store.selectedScreenFilter == nil) {
+                            store.selectedScreenFilter = nil
+                        }
+                        ForEach(store.screens) { s in
+                            let count = store.windows.filter { $0.screenID == s.id }.count
+                            filterPill(title: "\(s.shortName) \(count)", isSelected: store.selectedScreenFilter == s.id) {
+                                store.selectedScreenFilter = s.id
+                            }
+                        }
+                    }
                 }
-                .font(.system(size: 10.5, weight: .medium))
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
+
+                Spacer(minLength: 4)
+
+                // Batch move button when filtering a specific screen with other displays available
+                if let srcID = store.selectedScreenFilter,
+                   let src = store.screen(for: srcID) {
+                    let targets = store.otherScreens(excluding: srcID)
+                    let srcCount = store.windows.filter { $0.screenID == srcID }.count
+                    if srcCount > 0 && targets.count == 1, let target = targets.first {
+                        Button {
+                            store.moveAll(from: src, to: target)
+                        } label: {
+                            Text("全移至 \(target.shortName)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                    } else if srcCount > 0 && targets.count > 1 {
+                        Menu("全移至 ▾") {
+                            ForEach(targets) { t in
+                                Button(t.name) {
+                                    store.moveAll(from: src, to: t)
+                                }
+                            }
+                        }
+                        .font(.system(size: 10, weight: .semibold))
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                    }
+                } else if store.externalWindows.count > 0, let main = store.primaryScreen {
+                    Button {
+                        store.pullAllToMain()
+                    } label: {
+                        Text("副屏全回")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .help("将副屏全部窗口移回 \(main.shortName)")
+                }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 13)
             .padding(.vertical, 7)
 
             let items = store.displayedListWindows
@@ -324,7 +462,7 @@ struct SubScreenView: View {
                     Image(systemName: "checkmark.rectangle.stack")
                         .font(.system(size: 18, weight: .light))
                         .foregroundStyle(.tertiary)
-                    Text(store.showAllWindows ? "没有检测到窗口" : "副屏目前没有打开的窗口")
+                    Text("当前筛选下没有窗口")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -335,7 +473,12 @@ struct SubScreenView: View {
                         ForEach(items) { win in
                             WindowRowView(
                                 window: win,
-                                onPull: { store.pullToMain(win) },
+                                sourceScreen: store.screen(for: win.screenID),
+                                targetScreens: store.otherScreens(excluding: win.screenID),
+                                onMoveTo: { target in
+                                    store.moveWindow(win, toScreen: target, preserveRelative: true, focus: true)
+                                    store.showToast("已将「\(win.appName)」移到 \(target.shortName)")
+                                },
                                 onFocus: { store.focusWindow(win) }
                             )
                         }
@@ -343,9 +486,24 @@ struct SubScreenView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 8)
                 }
-                .frame(minHeight: 80, maxHeight: .infinity)
+                .frame(minHeight: 88, maxHeight: .infinity)
             }
         }
+    }
+
+    private func filterPill(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                .monospacedDigit()
+                .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2.5)
+                .background(
+                    Capsule().fill(isSelected ? Color.accentColor : Color.primary.opacity(0.07))
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Footer
@@ -358,7 +516,7 @@ struct SubScreenView: View {
                     .foregroundStyle(Color.accentColor)
                     .lineLimit(1)
             } else {
-                Text("快捷键 ⌃⌥M 呼出/隐藏")
+                Text("⌃⌥M 小窗 · ⌃⌥B 黑屏/亮屏")
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
             }
@@ -377,16 +535,124 @@ struct SubScreenView: View {
     }
 }
 
+// MARK: - Blackout Popover
+
+private struct BlackoutPopoverView: View {
+    @ObservedObject var store: WindowStore
+    @ObservedObject var blackout: BlackoutManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "moon.stars.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.indigo)
+                Text("屏幕黑屏控制")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+            }
+
+            if store.screens.count <= 1 {
+                Text("仅检测到 1 块屏幕。为防锁死，接入外接显示器后才能黑屏其中一块。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(store.screens) { screen in
+                        let isOff = blackout.isBlackedOut(screen.id)
+                        let canToggle = blackout.canBlackOut(screen, allScreens: store.screens)
+                        let hwDim = blackout.supportsHardwareBrightness(screen.id)
+
+                        HStack(spacing: 8) {
+                            Image(systemName: isOff ? "moon.fill" : (screen.isBuiltIn ? "laptopcomputer" : "display"))
+                                .font(.system(size: 13))
+                                .foregroundStyle(isOff ? Color.indigo : Color.primary.opacity(0.85))
+                                .frame(width: 20)
+
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text(screen.name)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .lineLimit(1)
+                                HStack(spacing: 4) {
+                                    Text(screen.resolutionLabel)
+                                        .font(.system(size: 9.5))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.tertiary)
+                                    Text(hwDim ? "背光归零" : "纯黑遮罩")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(hwDim ? Color.green : Color.secondary)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 0.5)
+                                        .background(
+                                            Capsule().fill((hwDim ? Color.green : Color.primary).opacity(0.12))
+                                        )
+                                }
+                            }
+
+                            Spacer()
+
+                            Button {
+                                let res = blackout.toggle(screen, allScreens: store.screens)
+                                store.showToast(res.message)
+                            } label: {
+                                Text(isOff ? "恢复亮屏" : "黑屏")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(isOff ? Color.white : (canToggle ? Color.indigo : Color.secondary))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(isOff ? Color.orange : (canToggle ? Color.indigo.opacity(0.15) : Color.primary.opacity(0.06)))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canToggle)
+                            .help(canToggle ? "" : "至少需保留 1 块屏幕点亮")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.primary.opacity(0.045))
+                        )
+                    }
+                }
+            }
+
+            Divider().opacity(0.25)
+
+            HStack {
+                Text("⌃⌥B 或双击黑屏区域可立即唤醒")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                if !blackout.blackedOutIDs.isEmpty {
+                    Button("全部恢复") {
+                        blackout.restoreAll()
+                        store.showToast("已恢复全部屏幕亮屏")
+                    }
+                    .font(.system(size: 10, weight: .semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.orange)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
+    }
+}
+
 // MARK: - Dual-Screen Interactive Minimap
 
 private struct DualScreenMinimap: View {
     @ObservedObject var store: WindowStore
+    @ObservedObject var blackout: BlackoutManager
 
     var body: some View {
         GeometryReader { geo in
             let layout = computeLayout(canvasSize: geo.size)
             ZStack(alignment: .topLeading) {
-                // Background canvas plate
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Color.primary.opacity(0.045))
                     .overlay(
@@ -394,17 +660,17 @@ private struct DualScreenMinimap: View {
                             .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
                     )
 
-                // Monitor rects
                 ForEach(store.screens) { screen in
                     let rect = layout.toMini(screen.cgFrame)
                     let isTargetHover = store.hoveredTargetScreenID == screen.id && store.draggingWindowID != nil
                     let isPrimary = screen.id == store.primaryScreen?.id
+                    let isOff = blackout.isBlackedOut(screen.id)
 
                     ZStack(alignment: .topLeading) {
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(Color.black.opacity(0.55))
+                            .fill(isOff ? Color.black : Color.black.opacity(0.55))
 
-                        if store.previewEnabled, store.hasScreenRecording, let shot = store.snapshots[screen.id] {
+                        if !isOff, store.previewEnabled, store.hasScreenRecording, let shot = store.snapshots[screen.id] {
                             Image(nsImage: shot)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
@@ -412,26 +678,24 @@ private struct DualScreenMinimap: View {
                                 .clipped()
                                 .opacity(0.65)
                                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        } else {
-                            // Subtle architectural grid tint
+                        } else if !isOff {
                             Rectangle()
                                 .fill(isPrimary ? Color.primary.opacity(0.05) : Color.accentColor.opacity(0.07))
                                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
 
-                        // Monitor label pill
                         HStack(spacing: 3) {
                             Circle()
-                                .fill(isPrimary ? Color.green.opacity(0.9) : Color.accentColor)
+                                .fill(isOff ? Color.indigo : (isPrimary ? Color.green.opacity(0.9) : Color.accentColor))
                                 .frame(width: 4.5, height: 4.5)
-                            Text(isPrimary ? "MacBook" : screen.name)
+                            Text(isOff ? "\(screen.shortName) · 黑屏" : screen.shortName)
                                 .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.9))
+                                .foregroundStyle(.white.opacity(isOff ? 0.72 : 0.9))
                                 .lineLimit(1)
                         }
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.black.opacity(0.55)))
+                        .background(Capsule().fill(Color.black.opacity(0.6)))
                         .padding(4)
                     }
                     .frame(width: max(20, rect.width), height: max(16, rect.height))
@@ -440,14 +704,13 @@ private struct DualScreenMinimap: View {
                             .strokeBorder(
                                 isTargetHover
                                     ? Color.green
-                                    : (isPrimary ? Color.white.opacity(0.32) : Color.accentColor.opacity(0.7)),
+                                    : (isOff ? Color.indigo.opacity(0.8) : (isPrimary ? Color.white.opacity(0.32) : Color.accentColor.opacity(0.7))),
                                 lineWidth: isTargetHover ? 2 : 1
                             )
                     )
                     .position(x: rect.midX, y: rect.midY)
                 }
 
-                // Window cards (render back-to-front so frontmost stays on top)
                 ForEach(store.windows.reversed()) { win in
                     let isDragging = store.draggingWindowID == win.id
                     let baseRect = layout.toMini(win.cgFrame)
@@ -577,11 +840,13 @@ private struct WindowCard: View {
     }
 }
 
-// MARK: - List Row
+// MARK: - List Row with Explicit Target Screen Selection
 
 private struct WindowRowView: View {
     let window: WindowInfo
-    let onPull: () -> Void
+    let sourceScreen: ScreenInfo?
+    let targetScreens: [ScreenInfo]
+    let onMoveTo: (ScreenInfo) -> Void
     let onFocus: () -> Void
 
     var body: some View {
@@ -597,9 +862,21 @@ private struct WindowRowView: View {
             }
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(window.appName)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(window.appName)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                    if let s = sourceScreen {
+                        Text(s.shortName)
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(s.isBuiltIn ? Color.secondary : Color.accentColor)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 0.5)
+                            .background(
+                                Capsule().fill((s.isBuiltIn ? Color.primary : Color.accentColor).opacity(0.1))
+                            )
+                    }
+                }
                 if !window.title.isEmpty && window.title != window.appName {
                     Text(window.title)
                         .font(.system(size: 10))
@@ -612,12 +889,14 @@ private struct WindowRowView: View {
 
             Spacer()
 
-            if window.isOnExternal {
-                Button(action: onPull) {
+            if targetScreens.count == 1, let target = targetScreens.first {
+                Button {
+                    onMoveTo(target)
+                } label: {
                     HStack(spacing: 3) {
-                        Image(systemName: "arrow.down.left")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text("拉回主屏")
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 9, weight: .bold))
+                        Text(target.shortName)
                             .font(.system(size: 10.5, weight: .medium))
                     }
                     .foregroundStyle(Color.accentColor)
@@ -629,12 +908,27 @@ private struct WindowRowView: View {
                     )
                 }
                 .buttonStyle(.plain)
-            } else {
-                Text("主屏")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
+                .help("移动到「\(target.name)」")
+            } else if targetScreens.count > 1 {
+                Menu {
+                    ForEach(targetScreens) { target in
+                        Button("移到 \(target.name)") {
+                            onMoveTo(target)
+                        }
+                    }
+                } label: {
+                    Text("移至 ▾")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(Color.accentColor.opacity(0.14))
+                        )
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
             }
         }
         .padding(.horizontal, 8)

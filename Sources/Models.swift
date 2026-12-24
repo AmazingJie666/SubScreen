@@ -5,12 +5,17 @@ import Foundation
 struct ScreenInfo: Identifiable, Equatable {
     let id: CGDirectDisplayID
     let name: String
+    let shortName: String
     let isBuiltIn: Bool
     let isPrimary: Bool
     /// Frame in global CG/AX coordinates (origin at top-left of primary display, Y increases downward).
     let cgFrame: CGRect
     /// Visible frame (excluding menu bar and Dock) in CG/AX coordinates.
     let cgVisibleFrame: CGRect
+
+    var resolutionLabel: String {
+        "\(Int(cgFrame.width))×\(Int(cgFrame.height))"
+    }
 }
 
 struct WindowInfo: Identifiable, Equatable {

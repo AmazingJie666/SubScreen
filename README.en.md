@@ -30,8 +30,9 @@ When you switch your external monitor input to Windows or a console, SubScreen g
 
 - **Proportional Dual-Screen Minimap**: Mirrors your exact macOS display layout and resolution ratios.
 - **Direct Drag & Drop**: Drag any window card from your external display directly into your MacBook screen via macOS Accessibility API (`AXUIElement`).
-- **One-Click Pull Back**: Pull individual windows or all secondary-screen windows onto your main display with automatic resizing and cascading.
-- **Minimize & Mini-Pill Collapse**: Native yellow minimize button plus a one-click collapse toggle that shrinks the floating panel into a draggable `196×38` mini-pill (`⌃⌥M` to toggle anytime).
+- **One-Click Screen Swap & Target Picker**: Swap all windows between two displays while preserving relative layouts (`互换`), filter the list per screen, and move individual or entire-screen windows to any specific target display.
+- **Screen Blackout & Power Saving (`⌃⌥B`)**: Pick any connected display to black out—dims built-in MacBook backlight to `0.0` via `DisplayServices` (real power saving on Mini-LED/XDR) plus a pitch-black overlay. Safety guardrails prevent blacking out the last lit screen and auto-restore on unplug, quit, double-click, or `⌃⌥B`.
+- **Minimize & Mini-Pill Collapse**: Native yellow minimize button plus a one-click collapse toggle into a draggable mini-pill (`⌃⌥M` to toggle anytime).
 - **Optional Live Thumbnails (Off by Default)**: Uses `ScreenCaptureKit` only after you click the eye icon—zero surprise Screen Recording prompts, no audio capture, pauses when hidden or collapsed.
 - **Zero Bloat**: Pure Swift/AppKit/SwiftUI. No Electron, no accounts, no telemetry, no background daemon.
 
@@ -42,7 +43,7 @@ When you switch your external monitor input to Windows or a console, SubScreen g
 ## Quick Start
 
 ### Option 1: Download DMG
-1. Download `SubScreen-1.0.1-arm64.dmg` from [Releases](https://github.com/AmazingJie666/SubScreen/releases/latest).
+1. Download `SubScreen-1.1.0-arm64.dmg` from [Releases](https://github.com/AmazingJie666/SubScreen/releases/latest).
 2. Drag `SubScreen.app` into `/Applications`.
 3. Because the app is ad-hoc signed, remove quarantine if macOS warns on first launch:
    ```bash

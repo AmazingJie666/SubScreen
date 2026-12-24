@@ -17,7 +17,9 @@ final class WindowStore: ObservableObject {
     @Published var hasScreenRecording: Bool = false
     @Published var previewEnabled: Bool = false
     @Published var dismissedPermissionCard: Bool = false
-    @Published var showAllWindows: Bool = false
+    @Published var selectedScreenFilter: CGDirectDisplayID? = nil
+    @Published var showBlackoutPopover: Bool = false
+    @Published var showSwapMenu: Bool = false
 
     var isMacOS27OrLater: Bool {
         ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
@@ -60,7 +62,19 @@ final class WindowStore: ObservableObject {
     }
 
     var displayedListWindows: [WindowInfo] {
-        showAllWindows ? windows : externalWindows
+        if let filterID = selectedScreenFilter {
+            return windows.filter { $0.screenID == filterID }
+        }
+        return windows
+    }
+
+    func screen(for id: CGDirectDisplayID?) -> ScreenInfo? {
+        guard let id else { return nil }
+        return screens.first { $0.id == id }
+    }
+
+    func otherScreens(excluding id: CGDirectDisplayID?) -> [ScreenInfo] {
+        screens.filter { $0.id != id }
     }
 
     func startMonitoring() {
@@ -203,16 +217,19 @@ final class WindowStore: ObservableObject {
             let builtIn = CGDisplayIsBuiltin(displayID) != 0
             let rawName = screen.localizedName
             let displayName: String
-            if builtIn {
+            let shortName: String
+            if builtIn || rawName.localizedCaseInsensitiveContains("Built-in") {
                 displayName = "MacBook 主屏"
-            } else if rawName.localizedCaseInsensitiveContains("Built-in") {
-                displayName = "MacBook 主屏"
+                shortName = "MacBook"
             } else {
-                displayName = rawName.isEmpty ? "外接显示器" : rawName
+                let clean = rawName.isEmpty ? "外接显示器" : rawName
+                displayName = clean
+                shortName = clean.count > 10 ? String(clean.prefix(10)) : clean
             }
             return ScreenInfo(
                 id: displayID,
                 name: displayName,
+                shortName: shortName,
                 isBuiltIn: builtIn,
                 isPrimary: displayID == mainID,
                 cgFrame: ScreenGeometry.appKitToCG(screen.frame),
@@ -223,9 +240,46 @@ final class WindowStore: ObservableObject {
 
     // MARK: - Window Actions (Accessibility)
 
-    func moveWindow(_ window: WindowInfo, toTopLeft targetOrigin: CGPoint, clampToScreen targetScreen: ScreenInfo? = nil, focus: Bool = false) {
+    func moveWindow(_ window: WindowInfo, toScreen target: ScreenInfo, preserveRelative: Bool = true, cascadeIndex: Int = 0, focus: Bool = true) {
+        let vis = target.cgVisibleFrame
+        let targetOrigin: CGPoint
+        var preferredSize: CGSize?
+
+        if preserveRelative, let source = screen(for: window.screenID) {
+            let sVis = source.cgVisibleFrame
+            let relX = (window.cgFrame.minX - sVis.minX) / max(1, sVis.width)
+            let relY = (window.cgFrame.minY - sVis.minY) / max(1, sVis.height)
+            let clampedRelX = min(max(relX, 0), 0.92)
+            let clampedRelY = min(max(relY, 0), 0.92)
+
+            let scaleW = vis.width / max(1, sVis.width)
+            let scaleH = vis.height / max(1, sVis.height)
+            let newW = min(max(240, window.cgFrame.width * scaleW), vis.width)
+            let newH = min(max(180, window.cgFrame.height * scaleH), vis.height)
+            preferredSize = CGSize(width: newW, height: newH)
+
+            let rawX = vis.minX + clampedRelX * vis.width
+            let rawY = vis.minY + clampedRelY * vis.height
+            targetOrigin = CGPoint(
+                x: min(max(rawX, vis.minX), max(vis.minX, vis.maxX - newW)),
+                y: min(max(rawY, vis.minY), max(vis.minY, vis.maxY - newH))
+            )
+        } else {
+            let targetW = min(window.cgFrame.width, vis.width)
+            let targetH = min(window.cgFrame.height, vis.height)
+            let offset = CGFloat((cascadeIndex % 6) * 28)
+            targetOrigin = CGPoint(
+                x: vis.minX + max(0, (vis.width - targetW) / 2) + offset - 20,
+                y: vis.minY + max(0, (vis.height - targetH) / 2) + offset - 20
+            )
+        }
+
+        moveWindow(window, toTopLeft: targetOrigin, clampToScreen: target, preferredSize: preferredSize, focus: focus)
+    }
+
+    func moveWindow(_ window: WindowInfo, toTopLeft targetOrigin: CGPoint, clampToScreen targetScreen: ScreenInfo? = nil, preferredSize: CGSize? = nil, focus: Bool = false) {
         guard AXIsProcessTrusted() else {
-            showToast("需要先授予「辅助功能」权限才能移动窗口")
+            showToast("需要先授予系统权限才能移动窗口")
             requestAccessibility()
             return
         }
@@ -236,7 +290,7 @@ final class WindowStore: ObservableObject {
         }
 
         var origin = targetOrigin
-        var size = window.cgFrame.size
+        var size = preferredSize ?? window.cgFrame.size
 
         if let s = targetScreen {
             let vis = s.cgVisibleFrame
@@ -244,7 +298,7 @@ final class WindowStore: ObservableObject {
             let maxH = max(180, vis.height)
             let clampedW = min(size.width, maxW)
             let clampedH = min(size.height, maxH)
-            if clampedW != size.width || clampedH != size.height {
+            if clampedW != size.width || clampedH != size.height || preferredSize != nil {
                 size = CGSize(width: clampedW, height: clampedH)
                 if let sizeVal = AXValueCreate(.cgSize, &size) {
                     AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sizeVal)
@@ -257,7 +311,6 @@ final class WindowStore: ObservableObject {
         if let posVal = AXValueCreate(.cgPoint, &origin) {
             let err = AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, posVal)
             if err != .success {
-                // Retry once after un-fullscreening if needed
                 let fullAttr = "AXFullScreen" as CFString
                 AXUIElementSetAttributeValue(axWin, fullAttr, kCFBooleanFalse)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -269,10 +322,9 @@ final class WindowStore: ObservableObject {
             }
         }
 
-        // Apply size once more after moving across monitors (macOS occasionally rescales across Retina/non-Retina DPI)
         if let s = targetScreen {
             let vis = s.cgVisibleFrame
-            var finalSize = CGSize(width: min(window.cgFrame.width, vis.width), height: min(window.cgFrame.height, vis.height))
+            var finalSize = CGSize(width: min(size.width, vis.width), height: min(size.height, vis.height))
             if let sizeVal = AXValueCreate(.cgSize, &finalSize) {
                 AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sizeVal)
             }
@@ -290,28 +342,58 @@ final class WindowStore: ObservableObject {
 
     func pullToMain(_ window: WindowInfo, cascadeIndex: Int = 0, focus: Bool = true) {
         guard let main = primaryScreen else { return }
-        let vis = main.cgVisibleFrame
-        let targetW = min(window.cgFrame.width, vis.width)
-        let targetH = min(window.cgFrame.height, vis.height)
-        let offset = CGFloat((cascadeIndex % 6) * 28)
-        let origin = CGPoint(
-            x: vis.minX + max(0, (vis.width - targetW) / 2) + offset - 20,
-            y: vis.minY + max(0, (vis.height - targetH) / 2) + offset - 20
-        )
-        moveWindow(window, toTopLeft: origin, clampToScreen: main, focus: focus)
-        showToast("已将「\(window.appName)」拉回主屏")
+        moveWindow(window, toScreen: main, preserveRelative: false, cascadeIndex: cascadeIndex, focus: focus)
+        showToast("已将「\(window.appName)」移到 \(main.shortName)")
+    }
+
+    func moveAll(from source: ScreenInfo, to target: ScreenInfo) {
+        let targets = windows.filter { $0.screenID == source.id }
+        guard !targets.isEmpty else {
+            showToast("「\(source.shortName)」当前没有窗口")
+            return
+        }
+        for (idx, win) in targets.enumerated() {
+            moveWindow(win, toScreen: target, preserveRelative: true, cascadeIndex: idx, focus: idx == 0)
+        }
+        showToast("已将 \(targets.count) 个窗口从 \(source.shortName) 移到 \(target.shortName)")
     }
 
     func pullAllToMain() {
+        guard let main = primaryScreen else { return }
         let targets = externalWindows
         guard !targets.isEmpty else {
             showToast("副屏当前没有窗口")
             return
         }
         for (idx, win) in targets.enumerated() {
-            pullToMain(win, cascadeIndex: idx, focus: idx == 0)
+            moveWindow(win, toScreen: main, preserveRelative: false, cascadeIndex: idx, focus: idx == 0)
         }
-        showToast("已拉回 \(targets.count) 个窗口到主屏")
+        showToast("已将 \(targets.count) 个窗口拉回 \(main.shortName)")
+    }
+
+    func swapScreens(_ screenA: ScreenInfo, _ screenB: ScreenInfo) {
+        guard AXIsProcessTrusted() else {
+            showToast("需要先授予系统权限才能互换窗口")
+            requestAccessibility()
+            return
+        }
+        // Snapshot both lists first so moved windows aren't swapped twice
+        let winsOnA = windows.filter { $0.screenID == screenA.id }
+        let winsOnB = windows.filter { $0.screenID == screenB.id }
+
+        guard !winsOnA.isEmpty || !winsOnB.isEmpty else {
+            showToast("两块屏幕当前都没有可互换的窗口")
+            return
+        }
+
+        for win in winsOnA {
+            moveWindow(win, toScreen: screenB, preserveRelative: true, focus: false)
+        }
+        for win in winsOnB {
+            moveWindow(win, toScreen: screenA, preserveRelative: true, focus: false)
+        }
+
+        showToast("已互换 \(screenA.shortName) ↔ \(screenB.shortName)（\(winsOnA.count) ↔ \(winsOnB.count)）")
     }
 
     func focusWindow(_ window: WindowInfo) {
