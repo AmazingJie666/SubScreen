@@ -13,7 +13,11 @@ private final class BlackoutOverlayWindow: NSWindow {
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount >= 2 {
-            onWakeRequested?()
+            // Dispatch asynchronously so we never mutate/hide this NSWindow inside its own mouseDown event
+            let callback = onWakeRequested
+            DispatchQueue.main.async {
+                callback?()
+            }
         }
     }
 }
@@ -29,6 +33,7 @@ final class BlackoutManager: ObservableObject {
     private let setBrightnessFn: DSSetBrightnessFn?
 
     var onBeforeBlackout: ((ScreenInfo, ScreenInfo?) -> Void)?
+    var onStateChanged: (() -> Void)?
 
     init() {
         let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
@@ -80,7 +85,6 @@ final class BlackoutManager: ObservableObject {
             return (true, "「\(screen.shortName)」已是黑屏")
         }
 
-        // Notify caller so SubScreen's own panel can hop to a remaining lit display before covering
         let fallbackLit = allScreens.first { $0.id != screen.id && !blackedOutIDs.contains($0.id) }
         onBeforeBlackout?(screen, fallbackLit)
 
@@ -96,7 +100,7 @@ final class BlackoutManager: ObservableObject {
             }
         }
 
-        // 2. Place a pitch-black overlay window over that display to block cursor glow / accidental clicks
+        // 2. Place a pitch-black overlay window (CRITICAL: isReleasedWhenClosed = false to prevent double-free!)
         if let nsScreen = NSScreen.screens.first(where: { s in
             guard let num = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
             return CGDirectDisplayID(num.uint32Value) == screen.id
@@ -107,6 +111,7 @@ final class BlackoutManager: ObservableObject {
                 backing: .buffered,
                 defer: false
             )
+            win.isReleasedWhenClosed = false
             win.backgroundColor = .black
             win.isOpaque = true
             win.hasShadow = false
@@ -123,6 +128,7 @@ final class BlackoutManager: ObservableObject {
         }
 
         blackedOutIDs.insert(screen.id)
+        onStateChanged?()
 
         if didDimHardware {
             return (true, "已黑屏「\(screen.shortName)」（背光已归零）")
@@ -133,13 +139,18 @@ final class BlackoutManager: ObservableObject {
 
     func restore(_ displayID: CGDirectDisplayID) {
         if let win = overlays.removeValue(forKey: displayID) {
+            win.onWakeRequested = nil
             win.orderOut(nil)
-            win.close()
+            // Keep alive until next runloop turn after autorelease pool drains (zero EXC_BAD_ACCESS risk)
+            DispatchQueue.main.async {
+                _ = win
+            }
         }
         if let prev = savedBrightness.removeValue(forKey: displayID), let setFn = setBrightnessFn {
             _ = setFn(displayID, prev)
         }
         blackedOutIDs.remove(displayID)
+        onStateChanged?()
     }
 
     func restoreAll() {
@@ -149,14 +160,11 @@ final class BlackoutManager: ObservableObject {
         }
     }
 
-    /// Safety hook called whenever display topology changes (e.g. unplugging external monitor).
     func reconcileScreens(_ currentScreens: [ScreenInfo]) {
         let validIDs = Set(currentScreens.map { $0.id })
-        // Restore any disconnected IDs so saved brightness state stays clean
         for id in Array(blackedOutIDs.union(overlays.keys).union(savedBrightness.keys)) where !validIDs.contains(id) {
             restore(id)
         }
-        // Keep overlay frames aligned with updated screen coordinates
         for s in currentScreens {
             if let win = overlays[s.id],
                let nsScreen = NSScreen.screens.first(where: {
@@ -165,7 +173,6 @@ final class BlackoutManager: ObservableObject {
                 win.setFrame(nsScreen.frame, display: true)
             }
         }
-        // Never allow 0 lit displays (e.g. user unplugged HDMI while MacBook screen was blacked out)
         let litCount = currentScreens.filter { !blackedOutIDs.contains($0.id) }.count
         if currentScreens.count <= 1 || litCount == 0 {
             restoreAll()

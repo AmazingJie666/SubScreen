@@ -93,10 +93,12 @@ struct SubScreenView: View {
     private var expandedView: some View {
         VStack(spacing: 0) {
             headerBar
+                .layoutPriority(2)
             Divider().opacity(0.25)
 
             if !store.hasAccessibility {
                 permissionBanner
+                    .layoutPriority(2)
                 Divider().opacity(0.2)
             }
 
@@ -104,14 +106,17 @@ struct SubScreenView: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 11)
                 .padding(.bottom, 9)
+                .layoutPriority(2)
 
             Divider().opacity(0.2)
 
             windowListSection
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             footerBar
+                .layoutPriority(2)
         }
-        .frame(minWidth: 420, minHeight: 350)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     // MARK: - Header
@@ -213,6 +218,20 @@ struct SubScreenView: View {
             }
             .buttonStyle(.plain)
             .help(store.isPinned ? "已置顶浮窗" : "置顶浮窗")
+
+            // Per-screen corner launcher toggle
+            Button {
+                store.showEdgeLaunchers.toggle()
+                store.showToast(store.showEdgeLaunchers ? "已开启每屏右上角启动角标" : "已隐藏每屏右上角启动角标")
+            } label: {
+                Image(systemName: store.showEdgeLaunchers ? "rectangle.badge.plus" : "rectangle")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(store.showEdgeLaunchers ? Color.accentColor : Color.secondary)
+                    .frame(width: 24, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(store.showEdgeLaunchers ? "已开启：每块屏幕右上角显示不遮挡启动角标（点击关闭）" : "在每块屏幕右上角显示轻量启动角标")
 
             // Swap windows button
             swapButton
@@ -389,7 +408,7 @@ struct SubScreenView: View {
             }
 
             DualScreenMinimap(store: store, blackout: blackout)
-                .frame(minHeight: 136, idealHeight: 162, maxHeight: 280)
+                .frame(height: 158)
         }
     }
 
@@ -466,7 +485,7 @@ struct SubScreenView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, minHeight: 74, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 80, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 4) {
@@ -486,7 +505,7 @@ struct SubScreenView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 8)
                 }
-                .frame(minHeight: 88, maxHeight: .infinity)
+                .frame(minHeight: 110, maxHeight: .infinity)
             }
         }
     }
@@ -667,8 +686,8 @@ private struct DualScreenMinimap: View {
                     let isOff = blackout.isBlackedOut(screen.id)
 
                     ZStack(alignment: .topLeading) {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(isOff ? Color.black : Color.black.opacity(0.55))
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isOff ? Color.black : (isPrimary ? Color(red: 0.11, green: 0.13, blue: 0.17) : Color(red: 0.06, green: 0.14, blue: 0.25)))
 
                         if !isOff, store.previewEnabled, store.hasScreenRecording, let shot = store.snapshots[screen.id] {
                             Image(nsImage: shot)
@@ -677,34 +696,37 @@ private struct DualScreenMinimap: View {
                                 .frame(width: rect.width, height: rect.height)
                                 .clipped()
                                 .opacity(0.65)
-                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        } else if !isOff {
-                            Rectangle()
-                                .fill(isPrimary ? Color.primary.opacity(0.05) : Color.accentColor.opacity(0.07))
-                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
 
-                        HStack(spacing: 3) {
-                            Circle()
-                                .fill(isOff ? Color.indigo : (isPrimary ? Color.green.opacity(0.9) : Color.accentColor))
-                                .frame(width: 4.5, height: 4.5)
-                            Text(isOff ? "\(screen.shortName) · 黑屏" : screen.shortName)
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(isOff ? 0.72 : 0.9))
-                                .lineLimit(1)
+                        // Monitor label pill pinned neatly in bottom-left so it never collides with top window bars
+                        VStack {
+                            Spacer()
+                            HStack {
+                                HStack(spacing: 3) {
+                                    Circle()
+                                        .fill(isOff ? Color.indigo : (isPrimary ? Color.green.opacity(0.95) : Color.accentColor))
+                                        .frame(width: 4.5, height: 4.5)
+                                    Text(isOff ? "\(screen.shortName) · 黑屏" : screen.shortName)
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(isOff ? 0.78 : 0.95))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.black.opacity(0.62)))
+                                Spacer()
+                            }
                         }
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.black.opacity(0.6)))
                         .padding(4)
                     }
                     .frame(width: max(20, rect.width), height: max(16, rect.height))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .strokeBorder(
                                 isTargetHover
                                     ? Color.green
-                                    : (isOff ? Color.indigo.opacity(0.8) : (isPrimary ? Color.white.opacity(0.32) : Color.accentColor.opacity(0.7))),
+                                    : (isOff ? Color.indigo.opacity(0.85) : (isPrimary ? Color.white.opacity(0.35) : Color.accentColor.opacity(0.82))),
                                 lineWidth: isTargetHover ? 2 : 1
                             )
                     )
@@ -718,7 +740,7 @@ private struct DualScreenMinimap: View {
                     let clampedH = max(16, baseRect.height)
                     let offset = isDragging ? store.dragTranslation : .zero
 
-                    WindowCard(window: win, isDragging: isDragging)
+                    WindowCard(window: win, isDragging: isDragging, compact: clampedH < 32)
                         .frame(width: clampedW, height: clampedH)
                         .position(x: baseRect.midX + offset.width, y: baseRect.midY + offset.height)
                         .zIndex(isDragging ? 1000 : Double(1000 - win.zIndex))
@@ -804,38 +826,47 @@ private struct MinimapLayout {
 private struct WindowCard: View {
     let window: WindowInfo
     let isDragging: Bool
+    let compact: Bool
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(
                     isDragging
-                        ? Color.accentColor.opacity(0.45)
-                        : (window.isOnExternal ? Color.accentColor.opacity(0.28) : Color.white.opacity(0.18))
+                        ? Color.accentColor.opacity(0.55)
+                        : (window.isOnExternal ? Color.accentColor.opacity(0.34) : Color.white.opacity(0.22))
                 )
-            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .strokeBorder(
                     isDragging
                         ? Color.white
-                        : (window.isOnExternal ? Color.accentColor.opacity(0.95) : Color.white.opacity(0.55)),
+                        : (window.isOnExternal ? Color.accentColor.opacity(0.95) : Color.white.opacity(0.62)),
                     lineWidth: isDragging ? 1.5 : 0.85
                 )
 
-            HStack(spacing: 2) {
+            HStack(spacing: 2.5) {
                 if let icon = window.icon {
                     Image(nsImage: icon)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(width: 11, height: 11)
+                        .frame(width: 10, height: 10)
                 }
-                Text(window.appName)
-                    .font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.95))
-                    .lineLimit(1)
+                if !compact {
+                    Text(window.appName)
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
             }
-            .padding(.horizontal, 3)
+            .padding(.horizontal, 3.5)
+            .padding(.vertical, 1.5)
+            .background(
+                Capsule().fill(Color.black.opacity(0.52))
+            )
+            .padding(3)
         }
-        .shadow(color: isDragging ? Color.black.opacity(0.35) : .clear, radius: 6, y: 3)
+        .clipped()
+        .shadow(color: isDragging ? Color.black.opacity(0.38) : .clear, radius: 6, y: 3)
         .help("\(window.appName)\n\(window.title)\n拖动移到其他屏幕，单击聚焦")
     }
 }

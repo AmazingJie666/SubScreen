@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 APP_NAME="SubScreen"
-VERSION="1.1.0"
+VERSION="1.2.0"
 BUILD_DIR="build"
 DIST_DIR="dist"
 APP_BUNDLE="${BUILD_DIR}/${APP_NAME}.app"

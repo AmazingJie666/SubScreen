@@ -20,6 +20,9 @@ final class WindowStore: ObservableObject {
     @Published var selectedScreenFilter: CGDirectDisplayID? = nil
     @Published var showBlackoutPopover: Bool = false
     @Published var showSwapMenu: Bool = false
+    @Published var showEdgeLaunchers: Bool = true {
+        didSet { onEdgeLaunchersChanged?(showEdgeLaunchers) }
+    }
 
     var isMacOS27OrLater: Bool {
         ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
@@ -39,6 +42,8 @@ final class WindowStore: ObservableObject {
 
     var onPinChanged: ((Bool) -> Void)?
     var onCollapseChanged: ((Bool) -> Void)?
+    var onEdgeLaunchersChanged: ((Bool) -> Void)?
+    var onStateUpdated: (() -> Void)?
 
     private var refreshTimer: Timer?
     private var snapshotTimer: Timer?
@@ -156,7 +161,7 @@ final class WindowStore: ObservableObject {
 
             guard let boundsDict = entry[kCGWindowBounds as String] as? [String: Any],
                   let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
-            if bounds.width < 80 || bounds.height < 50 { continue }
+            if bounds.width < 100 || bounds.height < 64 { continue }
 
             let alpha = (entry[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1.0
             if alpha <= 0.05 { continue }
@@ -205,6 +210,7 @@ final class WindowStore: ObservableObject {
         if draggingWindowID == nil {
             self.windows = parsed
         }
+        onStateUpdated?()
     }
 
     private func loadScreens() -> [ScreenInfo] {

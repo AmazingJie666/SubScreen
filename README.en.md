@@ -33,6 +33,7 @@ When you switch your external monitor input to Windows or a console, SubScreen g
 - **One-Click Screen Swap & Target Picker**: Swap all windows between two displays while preserving relative layouts (`互换`), filter the list per screen, and move individual or entire-screen windows to any specific target display.
 - **Screen Blackout & Power Saving (`⌃⌥B`)**: Pick any connected display to black out—dims built-in MacBook backlight to `0.0` via `DisplayServices` (real power saving on Mini-LED/XDR) plus a pitch-black overlay. Safety guardrails prevent blacking out the last lit screen and auto-restore on unplug, quit, double-click, or `⌃⌥B`.
 - **Minimize & Mini-Pill Collapse**: Native yellow minimize button plus a one-click collapse toggle into a draggable mini-pill (`⌃⌥M` to toggle anytime).
+- **Per-Screen Edge Launchers**: A tiny, translucent, non-activating pill stays tucked neatly in the top-right corner of every lit display (MacBook and external monitors)—hover to brighten, click to open the panel right on that screen.
 - **Optional Live Thumbnails (Off by Default)**: Uses `ScreenCaptureKit` only after you click the eye icon—zero surprise Screen Recording prompts, no audio capture, pauses when hidden or collapsed.
 - **Zero Bloat**: Pure Swift/AppKit/SwiftUI. No Electron, no accounts, no telemetry, no background daemon.
 
@@ -43,7 +44,7 @@ When you switch your external monitor input to Windows or a console, SubScreen g
 ## Quick Start
 
 ### Option 1: Download DMG
-1. Download `SubScreen-1.1.0-arm64.dmg` from [Releases](https://github.com/AmazingJie666/SubScreen/releases/latest).
+1. Download `SubScreen-1.2.0-arm64.dmg` from [Releases](https://github.com/AmazingJie666/SubScreen/releases/latest).
 2. Drag `SubScreen.app` into `/Applications`.
 3. Because the app is ad-hoc signed, remove quarantine if macOS warns on first launch:
    ```bash

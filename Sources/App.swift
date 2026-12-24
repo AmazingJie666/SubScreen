@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: NSPanel!
     private let store = WindowStore()
     private let blackout = BlackoutManager()
+    private let edgeLaunchers = EdgeLauncherManager()
     private var hotKeyToggleRef: EventHotKeyRef?
     private var hotKeyBlackoutRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
@@ -18,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         setupBlackoutSafety()
+        setupEdgeLaunchers()
         setupStatusBar()
         setupPanel()
         registerGlobalHotKeys()
@@ -35,18 +37,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onCollapseChanged = { [weak self] collapsed in
             self?.applyCollapseState(collapsed)
         }
+        store.onEdgeLaunchersChanged = { [weak self] enabled in
+            self?.edgeLaunchers.isEnabled = enabled
+            self?.syncEdgeLaunchers()
+        }
+        store.onStateUpdated = { [weak self] in
+            self?.syncEdgeLaunchers()
+        }
+        blackout.onStateChanged = { [weak self] in
+            self?.syncEdgeLaunchers()
+        }
 
         showPanel()
+        syncEdgeLaunchers()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        // Always restore any blacked-out display & brightness on quit
         blackout.restoreAll()
+        edgeLaunchers.removeAll()
         store.stopMonitoring()
         NotificationCenter.default.removeObserver(self)
         if let hk = hotKeyToggleRef { UnregisterEventHotKey(hk) }
         if let hk = hotKeyBlackoutRef { UnregisterEventHotKey(hk) }
         if let eh = eventHandlerRef { RemoveEventHandler(eh) }
+    }
+
+    private func setupEdgeLaunchers() {
+        edgeLaunchers.isEnabled = store.showEdgeLaunchers
+        edgeLaunchers.onHoverRefresh = { [weak self] in
+            self?.syncEdgeLaunchers()
+        }
+        edgeLaunchers.onTapScreen = { [weak self] screen in
+            self?.togglePanelOnScreen(screen)
+        }
+    }
+
+    private func syncEdgeLaunchers() {
+        edgeLaunchers.sync(
+            screens: store.screens,
+            windows: store.windows,
+            blackedOutIDs: blackout.blackedOutIDs
+        )
+    }
+
+    private func togglePanelOnScreen(_ screen: ScreenInfo) {
+        let appKitVis = ScreenGeometry.cgToAppKit(screen.cgVisibleFrame)
+        let panelCenterCG = ScreenGeometry.appKitToCG(panel.frame)
+        let isAlreadyOnThisScreen = screen.cgFrame.contains(CGPoint(x: panelCenterCG.midX, y: panelCenterCG.midY))
+
+        if panel.isVisible && !panel.isMiniaturized && isAlreadyOnThisScreen {
+            panel.orderOut(nil)
+            store.stopMonitoring()
+            return
+        }
+
+        if panel.isMiniaturized {
+            panel.deminiaturize(nil)
+        }
+
+        // Position neatly under the top-right corner launcher of the tapped screen
+        let x = appKitVis.maxX - panel.frame.width - 14
+        let y = appKitVis.maxY - panel.frame.height - 38
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+        showPanel()
     }
 
     private func setupBlackoutSafety() {
@@ -66,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func screensDidChange() {
         store.refresh()
         blackout.reconcileScreens(store.screens)
+        syncEdgeLaunchers()
     }
 
     private func setupStatusBar() {
@@ -82,23 +136,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupPanel() {
         let rootView = SubScreenView(store: store, blackout: blackout)
         let hosting = NSHostingController(rootView: rootView)
+        hosting.sizingOptions = []
 
         let p = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 420),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 520),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         p.title = "副屏小窗"
         p.titleVisibility = .visible
-        p.titlebarAppearsTransparent = true
+        p.titlebarAppearsTransparent = false
         p.isMovableByWindowBackground = false
         p.isFloatingPanel = true
         p.level = .floating
         p.hidesOnDeactivate = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.minSize = NSSize(width: 420, height: 350)
+        p.contentMinSize = NSSize(width: 440, height: 470)
+        p.contentMaxSize = NSSize(width: 920, height: 960)
         p.contentViewController = hosting
+        p.setContentSize(NSSize(width: 460, height: 520))
         p.isReleasedWhenClosed = false
         p.delegate = self
 
@@ -111,8 +168,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let s = builtIn {
             let vis = s.visibleFrame
-            let x = vis.maxX - p.frame.width - 24
-            let y = vis.maxY - p.frame.height - 28
+            let x = vis.maxX - p.frame.width - 18
+            let y = vis.maxY - p.frame.height - 40
             p.setFrameOrigin(NSPoint(x: x, y: y))
         }
 
@@ -156,15 +213,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             p.contentView?.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
         } else {
             let anchorTopRight = NSPoint(x: p.frame.maxX, y: p.frame.maxY)
-            let restoreSize = savedExpandedFrame?.size ?? NSSize(width: 440, height: 420)
+            let restoreSize = savedExpandedFrame?.size ?? NSSize(width: 460, height: 520)
             p.contentView?.layer?.cornerRadius = 0
             p.contentView?.layer?.borderWidth = 0
             p.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             p.title = "副屏小窗"
             p.titleVisibility = .visible
-            p.titlebarAppearsTransparent = true
+            p.titlebarAppearsTransparent = false
             p.isMovableByWindowBackground = false
-            p.minSize = NSSize(width: 420, height: 350)
+            p.contentMinSize = NSSize(width: 440, height: 470)
             p.level = store.isPinned ? .floating : .normal
             p.isOpaque = true
             var newFrame = NSRect(
@@ -222,6 +279,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let blackoutParent = NSMenuItem(title: "屏幕黑屏控制", action: nil, keyEquivalent: "")
         blackoutParent.submenu = blackoutMenu
         menu.addItem(blackoutParent)
+
+        let launcherToggle = NSMenuItem(
+            title: store.showEdgeLaunchers ? "隐藏每屏右上角启动角标" : "显示每屏右上角启动角标",
+            action: #selector(toggleEdgeLaunchersAction),
+            keyEquivalent: ""
+        )
+        launcherToggle.target = self
+        menu.addItem(launcherToggle)
 
         menu.addItem(withTitle: "全部副屏窗口拉回主屏", action: #selector(pullAllAction), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
@@ -290,6 +355,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func restoreAllScreensAction() {
         blackout.restoreAll()
         store.showToast("已恢复全部屏幕亮屏")
+    }
+
+    @objc private func toggleEdgeLaunchersAction() {
+        store.showEdgeLaunchers.toggle()
     }
 
     @objc private func pullAllAction() {

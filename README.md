@@ -62,6 +62,7 @@
 | **指定目标屏幕移动** | 支持按屏幕筛选（`全部` / `MacBook` / `HDMI`），每行可直接移往指定屏幕，也可整屏「全移至 XX」 |
 | **屏幕黑屏省电控制** | 点击月亮图标点选任意接入的屏幕黑屏——**内置 MacBook 屏幕通过 `DisplayServices` 将背光真正归零**（显著省电）并叠加纯黑遮罩；外接屏覆盖纯黑遮罩。支持 `⌃⌥B` / 双击黑屏 / 拔线自动恢复 / 退出自动恢复，且禁止黑掉最后一块亮屏 |
 | **最小化 & 迷你胶囊** | 支持原生黄色按钮最小化到程序坞，也支持点击折叠按钮收缩为 `214×38` 半透明迷你胶囊（含快捷互换与黑屏恢复按钮） |
+| **每屏右上角启动角标** | 主屏与副屏右上角各常驻一颗极小半透明角标（悬停显现，不抢焦点、不遮挡内容），点击直接在该屏弹出主面板 |
 | **可选实时画面预览** | 基于 `ScreenCaptureKit`，**默认关闭、按需点击眼睛图标才请求权限**；不录音频、不联网，折叠或隐藏后自动停采 |
 | **全局快捷键** | `⌃⌥M`（Control + Option + M）随时呼出 / 隐藏，隐藏时停止轮询（CPU 接近 0） |
 | **超轻量零依赖** | 纯 Swift + AppKit / SwiftUI / Carbon / ScreenCaptureKit，无 Electron、无账号、无遥测、无联网 |
@@ -72,7 +73,7 @@
 
 ### 方式一：下载安装包（推荐）
 
-1. 前往 [**Releases**](https://github.com/AmazingJie666/SubScreen/releases/latest) 下载 `SubScreen-1.1.0-arm64.dmg`；
+1. 前往 [**Releases**](https://github.com/AmazingJie666/SubScreen/releases/latest) 下载 `SubScreen-1.2.0-arm64.dmg`；
 2. 打开 DMG，将 `SubScreen.app` 拖入 `/Applications`（应用程序）文件夹；
 3. 首次启动由于为本地开源自签名包，若系统提示「无法验证开发者」，请执行以下任一操作：
    - **系统设置 → 隐私与安全性 → 底部点「仍要打开」**；或在终端运行：
@@ -90,7 +91,7 @@ git clone https://github.com/AmazingJie666/SubScreen.git
 cd SubScreen
 ./build.sh --setup-local-cert   # 可选（推荐）：一次性创建本地固定签名证书，后续重编不掉权限
 ./build.sh                      # 生成 build/SubScreen.app（自动复用固定证书）
-./build.sh --dmg                # 同时打包 dist/SubScreen-1.1.0-arm64.dmg 与 SHA256
+./build.sh --dmg                # 同时打包 dist/SubScreen-1.2.0-arm64.dmg 与 SHA256
 cp -R build/SubScreen.app /Applications/
 open /Applications/SubScreen.app
 ```
@@ -153,7 +154,8 @@ macOS 的 TCC 安全机制要求由用户手动授权（**授权一次后长期�
 SubScreen/
 ├── Sources/
 │   ├── App.swift            # 菜单栏入口、浮窗/胶囊切换、全局快捷键 (⌃⌥M / ⌃⌥B)
-│   ├── BlackoutManager.swift# 屏幕黑屏控制（背光归零 + 纯黑遮罩 + 拔线/退出安全恢复）
+│   ├── BlackoutManager.swift # 屏幕黑屏控制（背光归零 + 纯黑遮罩 + 拔线/退出安全恢复）
+│   ├── EdgeLauncherManager.swift # 每屏右上角不遮挡启动角标（悬停显影、点击即在该屏弹出）
 │   ├── Models.swift         # 屏幕/窗口模型与 AppKit ↔ CG/AX 坐标换算
 │   ├── WindowService.swift  # 窗口枚举、AX 跨屏移动、两屏互换、ScreenCaptureKit 缩略图
 │   └── MinimapView.swift    # SwiftUI 双屏小地图、黑屏面板、筛选列表、胶囊视图
