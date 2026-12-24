@@ -4,14 +4,15 @@
 
 # SubScreen
 
-**Drag stray windows from your external display straight back to your MacBook.**
+**A tiny, native macOS cross-screen window workspace for dual-machine & multi-monitor setups.**
 
-A tiny (~1.1 MB with Retina icon), native Swift macOS menu bar utility with zero paywalls.  
-When you switch your external monitor input to Windows or a console, SubScreen gives you a clean floating minimap on your MacBook to see, drag, or pull windows back—and collapses into a tiny mini-pill so it never blocks your view.
+Built in pure Swift (`~1.6 MB` app bundle with Retina icon, `~1.0 MB` DMG) with zero paywalls, zero networking, and zero background daemons.  
+When you switch an external monitor input to Windows or a console, SubScreen gives you a clean floating minimap on your MacBook to **see, drag, and swap stray windows**, **black out your built-in display to zero backlight**, keep a **single-finger draggable launcher chip** tucked anywhere on each screen, and **authorize once without losing permissions on updates**.
 
-[中文文档](README.md) · [Latest Release](https://github.com/AmazingJie666/SubScreen/releases/latest) · [Quick Start](#-quick-start)
+[中文文档](README.md) · [Latest Release](https://github.com/AmazingJie666/SubScreen/releases/latest) · [Quick Start](#-quick-start) · [Co-Creation](#-co-creation--credits)
 
 <p>
+  <img src="https://img.shields.io/badge/version-v1.3.0-0A84FF?style=flat-square" alt="Version v1.3.0" />
   <img src="https://img.shields.io/badge/macOS-14%2B-111318?style=flat-square&logo=apple&logoColor=white" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-0A84FF?style=flat-square" alt="Apple Silicon" />
   <img src="https://img.shields.io/badge/Swift-Native-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift Native" />
@@ -26,47 +27,74 @@ When you switch your external monitor input to Windows or a console, SubScreen g
   <img src="assets/hero.jpg" width="100%" alt="SubScreen Hero Banner" />
 </p>
 
-## Features
+## Why SubScreen?
 
-- **Proportional Dual-Screen Minimap**: Mirrors your exact macOS display layout and resolution ratios.
-- **Direct Drag & Drop**: Drag any window card from your external display directly into your MacBook screen via macOS Accessibility API (`AXUIElement`).
-- **One-Click Screen Swap & Target Picker**: Swap all windows between two displays while preserving relative layouts (`互换`), filter the list per screen, and move individual or entire-screen windows to any specific target display.
-- **Screen Blackout & Power Saving (`⌃⌥B`)**: Pick any connected display to black out—dims built-in MacBook backlight to `0.0` via `DisplayServices` (real power saving on Mini-LED/XDR) plus a pitch-black overlay. Safety guardrails prevent blacking out the last lit screen and auto-restore on unplug, quit, double-click, or `⌃⌥B`.
-- **Minimize & Mini-Pill Collapse**: Native yellow minimize button plus a one-click collapse toggle into a draggable mini-pill (`⌃⌥M` to toggle anytime).
-- **Per-Screen Edge Launchers**: A tiny, translucent, non-activating pill stays tucked neatly in the top-right corner of every lit display (MacBook and external monitors)—hover to brighten, click to open the panel right on that screen.
-- **Optional Live Thumbnails (Off by Default)**: Uses `ScreenCaptureKit` only after you click the eye icon—zero surprise Screen Recording prompts, no audio capture, pauses when hidden or collapsed.
-- **Zero Bloat**: Pure Swift/AppKit/SwiftUI. No Electron, no accounts, no telemetry, no background daemon.
+When a monitor is shared between a **Mac and a Windows PC (or game console)**, switching inputs rarely drops the HDMI/DP handshake. macOS keeps the external desktop alive—trapping browsers, IDEs, and Electron apps out of sight. Existing tools are often heavy tiling managers, view-only PiP windows, or ad-hoc binaries that lose Accessibility permissions on every rebuild.
+
+**SubScreen solves one problem cleanly, reliably, and for free.**
 
 <p align="center">
-  <img src="assets/ui-showcase.png" width="100%" alt="SubScreen UI Showcase" />
+  <img src="assets/workflow.png" width="100%" alt="SubScreen 3-Step Workflow" />
 </p>
+
+## Interface Overview
+
+<p align="center">
+  <img src="assets/ui-showcase.png" width="100%" alt="SubScreen v1.3.0 UI Showcase" />
+</p>
+
+## Features
+
+- **Proportional Dual-Screen Minimap**: Mirrors exact macOS display layout, negative coordinates, and resolution ratios.
+- **Rock-Solid Electron & Fullscreen Migration**: Temporarily toggles `AXEnhancedUserInterface` (with `AXManualAccessibility` fallback) so `Antigravity`, `Chrome`, `VS Code`, and `Cursor` move reliably across mixed-DPI displays. Exits fullscreen automatically, uses shrink → move → resize → re-position → safe-center bounce retry, and verifies actual coordinates (no silent fake-success toasts).
+- **One-Click Swap & Targeted Move**: Swap all windows between two displays while preserving relative layouts (`互换`), filter by display, or move single/all windows to a specific target screen.
+- **Draggable Per-Screen Launcher Chip**: A tiny translucent pill on every lit display. **Click** to toggle the panel on that screen; **press and drag (1:1 pointer-locked)** to move it out of the way—position persists per screen and the main panel smartly flips around it. Right-click to reset or hide.
+- **Hardware Backlight-Zero Blackout (`⌃⌥B`)**: Dims the built-in MacBook backlight to `0.0` via `DisplayServices` with a pitch-black overlay. Guards against blacking out the last lit display and restores automatically on unplug, double-click, quit, or `SIGTERM`/`SIGINT`.
+- **Authorize Once, Keep Permissions Across Updates**: Ships with `install.sh` and `build.sh --setup-local-cert`, creating a persistent local code-signing cert with a designated requirement bound to `Bundle ID + leaf cert hash` (not `cdhash`), so macOS keeps Accessibility permissions across upgrades.
+- **Optional Live Thumbnails (Off by Default)**: Uses `ScreenCaptureKit` only after clicking the eye icon—excludes SubScreen's own windows (no recursion), captures no audio, pauses when hidden or collapsed.
+- **Zero Bloat**: Pure Swift/AppKit/SwiftUI. No Electron, no accounts, no telemetry, no daemon.
 
 ## Quick Start
 
-### Option 1: Download DMG
-1. Download `SubScreen-1.2.0-arm64.dmg` from [Releases](https://github.com/AmazingJie666/SubScreen/releases/latest).
+### Option 1: One-Line Install / Upgrade (Recommended — Authorize Once)
+Automatically downloads the latest DMG, sets up a trusted local cert (`SubScreen Local Dev`), re-signs, installs to `/Applications`, and preserves Accessibility permissions across future upgrades:
+```bash
+curl -fsSL https://raw.githubusercontent.com/AmazingJie666/SubScreen/main/install.sh | bash
+```
+
+### Option 2: Download DMG Manually
+1. Download `SubScreen-1.3.0-arm64.dmg` from [Releases](https://github.com/AmazingJie666/SubScreen/releases/latest).
 2. Drag `SubScreen.app` into `/Applications`.
-3. Because the app is ad-hoc signed, remove quarantine if macOS warns on first launch:
+3. Remove quarantine if macOS warns on first launch:
    ```bash
    xattr -dr com.apple.quarantine /Applications/SubScreen.app
    ```
 
-### Option 2: Build from Source (No Xcode Required)
-Requires macOS Command Line Tools (`swiftc`):
+### Option 3: Build from Source (No Xcode Required)
 ```bash
 git clone https://github.com/AmazingJie666/SubScreen.git
 cd SubScreen
-./build.sh --setup-local-cert   # Optional (free): keep permissions across rebuilds
-./build.sh --dmg
-cp -R build/SubScreen.app /Applications/
-open /Applications/SubScreen.app
+./build.sh --setup-local-cert   # Once: create & trust persistent local cert
+./build.sh --install            # Compile, sign, install & launch
+./build.sh --dmg                # Package dist/SubScreen-1.3.0-arm64.dmg + SHA256
 ```
+
+## Changelog
+
+- **v1.3.0**: Fixed Electron/Chromium (`Antigravity`, `Chrome`, etc.) & fullscreen cross-display migration with real coordinate verification and diagnostic logging (`~/.local/state/subscreen.log`); added `install.sh` and persistent cert designated requirements so upgrades keep permissions; added 1:1 single-finger draggable per-screen launcher chips with per-screen persistence; added `SIGTERM`/`SIGINT` blackout recovery, self-exclusion for ScreenCaptureKit previews, and stale filter cleanup.
+- **v1.2.0**: Fixed restore crash & titlebar overlap; added per-screen edge launcher chips.
+- **v1.1.0**: Added screen blackout (hardware backlight zero, `⌃⌥B`) and one-click screen swap.
+- **v1.0.1**: Calm macOS 27 onboarding, opt-in preview, and local cert helper.
+- **v1.0.0**: Initial release with proportional minimap, drag-and-drop move, and mini-pill collapse.
 
 ## Permissions (Including macOS 27)
 
-- **Accessibility / System & App Protection Override (Required)**: Moves, resizes, and focuses windows across displays. On **macOS 27+**, Apple shows a broad red disclaimer listing Messages/Mail/Photos for any app requesting window control; SubScreen is local-only, records **no audio**, makes **no network requests**, and is fully open source.
+- **Accessibility / System & App Protection Override (Required)**: Moves, resizes, and focuses windows across displays. On macOS 27+, Apple shows a generic disclaimer listing Messages/Mail/Photos for all window managers; SubScreen is local-only, records **no audio**, makes **no network requests**, and is fully open source.
 - **Screen Recording (Optional, Off by Default)**: Only requested if you click the eye icon for live minimap thumbnails. No audio is captured.
-- **Keeping permissions across rebuilds (free)**: Run `./build.sh --setup-local-cert` once and mark `SubScreen Local Dev` as **Always Trust** for Code Signing in Keychain Access. Subsequent rebuilds keep the same signing identity so macOS doesn't reset permissions.
+
+## Co-Creation & Credits
+
+Co-created by **Ajie ([AmazingJie666](https://github.com/AmazingJie666))** (product direction, real-world testing, UX polish) and **Antigravity (Google DeepMind)** (AI engineering collaborator: core architecture, Electron/AX migration debugging, persistent signing workflow, and release assets).
 
 ## License
 

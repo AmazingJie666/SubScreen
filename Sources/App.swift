@@ -14,10 +14,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var eventHandlerRef: EventHandlerRef?
     private var savedExpandedFrame: NSRect?
     private let collapsedSize = NSSize(width: 214, height: 38)
+    private var signalSources: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
+        setupSignalSafety()
         setupBlackoutSafety()
         setupEdgeLaunchers()
         setupStatusBar()
@@ -45,11 +47,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.syncEdgeLaunchers()
         }
         blackout.onStateChanged = { [weak self] in
-            self?.syncEdgeLaunchers()
+            guard let self else { return }
+            self.syncEdgeLaunchers()
+            if self.store.isCollapsed {
+                self.updateCollapsedPillWidth()
+            }
         }
 
         showPanel()
         syncEdgeLaunchers()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showPanel()
+        return true
+    }
+
+    private func setupSignalSafety() {
+        for sig in [SIGTERM, SIGINT] {
+            signal(sig, SIG_IGN)
+            let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            src.setEventHandler { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.blackout.restoreAll()
+                    self?.edgeLaunchers.removeAll()
+                    NSApp.terminate(nil)
+                }
+            }
+            src.resume()
+            signalSources.append(src)
+        }
+    }
+
+    private func updateCollapsedPillWidth() {
+        guard let p = panel, store.isCollapsed else { return }
+        let targetW: CGFloat = blackout.blackedOutIDs.isEmpty ? 214 : 234
+        guard abs(p.frame.width - targetW) > 1 else { return }
+        let anchorRight = p.frame.maxX
+        let newFrame = NSRect(x: anchorRight - targetW, y: p.frame.origin.y, width: targetW, height: collapsedSize.height)
+        p.minSize = NSSize(width: targetW, height: collapsedSize.height)
+        p.setFrame(newFrame, display: true, animate: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -69,6 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         edgeLaunchers.onTapScreen = { [weak self] screen in
             self?.togglePanelOnScreen(screen)
+        }
+        edgeLaunchers.onHideRequested = { [weak self] in
+            self?.store.showEdgeLaunchers = false
+            self?.store.showToast("已隐藏启动角标（可在菜单栏右键重新开启）")
         }
     }
 
@@ -95,9 +136,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.deminiaturize(nil)
         }
 
-        // Position neatly under the top-right corner launcher of the tapped screen
-        let x = appKitVis.maxX - panel.frame.width - 14
-        let y = appKitVis.maxY - panel.frame.height - 38
+        // Position neatly near the screen's launcher chip (auto-flipped if chip was moved near bottom/left)
+        let chipFrame = edgeLaunchers.launcherFrame(for: screen.id)
+        let rawX: CGFloat
+        let rawY: CGFloat
+        if let chip = chipFrame {
+            rawX = chip.maxX - panel.frame.width
+            let spaceBelow = chip.minY - appKitVis.minY
+            rawY = spaceBelow >= panel.frame.height + 16 ? (chip.minY - panel.frame.height - 8) : (chip.maxY + 8)
+        } else {
+            rawX = appKitVis.maxX - panel.frame.width - 14
+            rawY = appKitVis.maxY - panel.frame.height - 38
+        }
+        let x = min(max(rawX, appKitVis.minX + 10), max(appKitVis.minX + 10, appKitVis.maxX - panel.frame.width - 10))
+        let y = min(max(rawY, appKitVis.minY + 10), max(appKitVis.minY + 10, appKitVis.maxY - panel.frame.height - 10))
         panel.setFrameOrigin(NSPoint(x: x, y: y))
         showPanel()
     }
@@ -221,6 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             p.titleVisibility = .visible
             p.titlebarAppearsTransparent = false
             p.isMovableByWindowBackground = false
+            p.isFloatingPanel = true
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             p.contentMinSize = NSSize(width: 440, height: 470)
             p.level = store.isPinned ? .floating : .normal
             p.isOpaque = true
@@ -281,12 +335,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(blackoutParent)
 
         let launcherToggle = NSMenuItem(
-            title: store.showEdgeLaunchers ? "隐藏每屏右上角启动角标" : "显示每屏右上角启动角标",
+            title: store.showEdgeLaunchers ? "隐藏每屏启动角标" : "显示每屏启动角标",
             action: #selector(toggleEdgeLaunchersAction),
             keyEquivalent: ""
         )
         launcherToggle.target = self
         menu.addItem(launcherToggle)
+
+        if store.showEdgeLaunchers {
+            let resetLauncher = NSMenuItem(
+                title: "重置角标位置到右上角",
+                action: #selector(resetEdgeLaunchersAction),
+                keyEquivalent: ""
+            )
+            resetLauncher.target = self
+            menu.addItem(resetLauncher)
+        }
 
         menu.addItem(withTitle: "全部副屏窗口拉回主屏", action: #selector(pullAllAction), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
@@ -359,6 +423,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleEdgeLaunchersAction() {
         store.showEdgeLaunchers.toggle()
+    }
+
+    @objc private func resetEdgeLaunchersAction() {
+        edgeLaunchers.resetPositions()
+        store.showToast("已将各屏启动角标重置到右上角")
     }
 
     @objc private func pullAllAction() {

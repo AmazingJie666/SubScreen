@@ -495,8 +495,7 @@ struct SubScreenView: View {
                                 sourceScreen: store.screen(for: win.screenID),
                                 targetScreens: store.otherScreens(excluding: win.screenID),
                                 onMoveTo: { target in
-                                    store.moveWindow(win, toScreen: target, preserveRelative: true, focus: true)
-                                    store.showToast("已将「\(win.appName)」移到 \(target.shortName)")
+                                    store.moveWindow(win, toScreen: target, preserveRelative: true, focus: true, showResultToast: true)
                                 },
                                 onFocus: { store.focusWindow(win) }
                             )
@@ -763,14 +762,44 @@ private struct DualScreenMinimap: View {
                                     )?.id
                                 }
                                 .onEnded { value in
+                                    let newCenterMini = CGPoint(
+                                        x: baseRect.midX + value.translation.width,
+                                        y: baseRect.midY + value.translation.height
+                                    )
+                                    let newCenterCG = layout.toCG(newCenterMini)
+                                    let targetScreen = ScreenGeometry.screen(
+                                        containing: CGRect(x: newCenterCG.x - 1, y: newCenterCG.y - 1, width: 2, height: 2),
+                                        in: store.screens
+                                    )
                                     let newOriginMini = CGPoint(
                                         x: baseRect.minX + value.translation.width,
                                         y: baseRect.minY + value.translation.height
                                     )
                                     let newOriginCG = layout.toCG(newOriginMini)
-                                    let dropRect = CGRect(origin: newOriginCG, size: win.cgFrame.size)
-                                    let targetScreen = ScreenGeometry.screen(containing: dropRect, in: store.screens)
-                                    store.moveWindow(win, toTopLeft: newOriginCG, clampToScreen: targetScreen, focus: true)
+
+                                    var preferredSize: CGSize? = nil
+                                    if let target = targetScreen,
+                                       target.id != win.screenID,
+                                       let source = store.screen(for: win.screenID) {
+                                        let scaleW = target.cgVisibleFrame.width / max(1, source.cgVisibleFrame.width)
+                                        let scaleH = target.cgVisibleFrame.height / max(1, source.cgVisibleFrame.height)
+                                        preferredSize = CGSize(
+                                            width: min(max(240, win.cgFrame.width * scaleW), target.cgVisibleFrame.width),
+                                            height: min(max(180, win.cgFrame.height * scaleH), target.cgVisibleFrame.height)
+                                        )
+                                    }
+
+                                    let res = store.moveWindow(
+                                        win,
+                                        toTopLeft: newOriginCG,
+                                        clampToScreen: targetScreen,
+                                        preferredSize: preferredSize,
+                                        focus: true,
+                                        showErrorToast: true
+                                    )
+                                    if case .moved = res, let target = targetScreen, target.id != win.screenID {
+                                        store.showToast("已将「\(win.appName)」移到 \(target.shortName)")
+                                    }
 
                                     store.draggingWindowID = nil
                                     store.dragTranslation = .zero
@@ -930,12 +959,12 @@ private struct WindowRowView: View {
                         Text(target.shortName)
                             .font(.system(size: 10.5, weight: .medium))
                     }
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 7)
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.14))
+                            .fill(Color.accentColor.opacity(0.85))
                     )
                 }
                 .buttonStyle(.plain)

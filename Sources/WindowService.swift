@@ -8,6 +8,19 @@ import ScreenCaptureKit
 @_silgen_name("_AXUIElementGetWindow")
 private func _AXUIElementGetWindow(_ element: AXUIElement, _ windowID: UnsafeMutablePointer<CGWindowID>) -> AXError
 
+enum WindowMoveResult {
+    case moved
+    case exitingFullscreen
+    case failed(String)
+
+    var isSuccess: Bool {
+        switch self {
+        case .moved, .exitingFullscreen: return true
+        case .failed: return false
+        }
+    }
+}
+
 @MainActor
 final class WindowStore: ObservableObject {
     @Published var screens: [ScreenInfo] = []
@@ -50,6 +63,20 @@ final class WindowStore: ObservableObject {
     private var isCapturing = false
     private var iconCache: [pid_t: NSImage] = [:]
     private let ownPID = ProcessInfo.processInfo.processIdentifier
+    private let logPath = NSString(string: "~/.local/state/subscreen.log").expandingTildeInPath
+
+    private static let ignoredOwnerNames: Set<String> = [
+        "Window Server",
+        "Dock",
+        "Control Center",
+        "Notification Center",
+        "Wallpaper",
+        "Spotlight",
+        "WindowManager",
+        "ScreenSaverEngine",
+        "SystemUIServer",
+        "UniversalControl"
+    ]
 
     var primaryScreen: ScreenInfo? {
         screens.first(where: { $0.isBuiltIn }) ??
@@ -143,12 +170,16 @@ final class WindowStore: ObservableObject {
         let currentScreens = loadScreens()
         self.screens = currentScreens
 
+        // Reset stale filter if an external monitor was disconnected
+        if let filterID = selectedScreenFilter, !currentScreens.contains(where: { $0.id == filterID }) {
+            selectedScreenFilter = nil
+        }
+
         let primaryID = currentScreens.first(where: { $0.isBuiltIn })?.id
             ?? currentScreens.first(where: { $0.isPrimary })?.id
 
         let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
 
-        // Clean stale PIDs from icon cache occasionally
         var seenPIDs = Set<pid_t>()
         var parsed: [WindowInfo] = []
         var z = 0
@@ -159,6 +190,8 @@ final class WindowStore: ObservableObject {
             let pid = pid_t(pidNum.int32Value)
             if pid == ownPID { continue }
 
+            if let onScreen = entry[kCGWindowIsOnscreen as String] as? Bool, !onScreen { continue }
+
             guard let boundsDict = entry[kCGWindowBounds as String] as? [String: Any],
                   let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
             if bounds.width < 100 || bounds.height < 64 { continue }
@@ -167,9 +200,7 @@ final class WindowStore: ObservableObject {
             if alpha <= 0.05 { continue }
 
             let ownerName = (entry[kCGWindowOwnerName as String] as? String) ?? ""
-            if ownerName == "Window Server" || ownerName == "Dock" || ownerName == "Control Center" || ownerName == "Notification Center" {
-                continue
-            }
+            if Self.ignoredOwnerNames.contains(ownerName) { continue }
 
             let windowID = (entry[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0
             let title = (entry[kCGWindowName as String] as? String) ?? ""
@@ -246,7 +277,15 @@ final class WindowStore: ObservableObject {
 
     // MARK: - Window Actions (Accessibility)
 
-    func moveWindow(_ window: WindowInfo, toScreen target: ScreenInfo, preserveRelative: Bool = true, cascadeIndex: Int = 0, focus: Bool = true) {
+    @discardableResult
+    func moveWindow(
+        _ window: WindowInfo,
+        toScreen target: ScreenInfo,
+        preserveRelative: Bool = true,
+        cascadeIndex: Int = 0,
+        focus: Bool = true,
+        showResultToast: Bool = false
+    ) -> WindowMoveResult {
         let vis = target.cgVisibleFrame
         let targetOrigin: CGPoint
         var preferredSize: CGSize?
@@ -255,8 +294,8 @@ final class WindowStore: ObservableObject {
             let sVis = source.cgVisibleFrame
             let relX = (window.cgFrame.minX - sVis.minX) / max(1, sVis.width)
             let relY = (window.cgFrame.minY - sVis.minY) / max(1, sVis.height)
-            let clampedRelX = min(max(relX, 0), 0.92)
-            let clampedRelY = min(max(relY, 0), 0.92)
+            let clampedRelX = min(max(relX, 0), 0.90)
+            let clampedRelY = min(max(relY, 0), 0.90)
 
             let scaleW = vis.width / max(1, sVis.width)
             let scaleH = vis.height / max(1, sVis.height)
@@ -273,6 +312,7 @@ final class WindowStore: ObservableObject {
         } else {
             let targetW = min(window.cgFrame.width, vis.width)
             let targetH = min(window.cgFrame.height, vis.height)
+            preferredSize = CGSize(width: targetW, height: targetH)
             let offset = CGFloat((cascadeIndex % 6) * 28)
             targetOrigin = CGPoint(
                 x: vis.minX + max(0, (vis.width - targetW) / 2) + offset - 20,
@@ -280,59 +320,277 @@ final class WindowStore: ObservableObject {
             )
         }
 
-        moveWindow(window, toTopLeft: targetOrigin, clampToScreen: target, preferredSize: preferredSize, focus: focus)
+        let res = moveWindow(
+            window,
+            toTopLeft: targetOrigin,
+            clampToScreen: target,
+            preferredSize: preferredSize,
+            focus: focus,
+            showErrorToast: showResultToast
+        )
+
+        if showResultToast {
+            switch res {
+            case .moved:
+                showToast("已将「\(window.appName)」移到 \(target.shortName)")
+            case .exitingFullscreen:
+                showToast("正在退出「\(window.appName)」全屏并移到 \(target.shortName)…")
+            case .failed(let reason):
+                showToast(reason)
+            }
+        }
+        return res
     }
 
-    func moveWindow(_ window: WindowInfo, toTopLeft targetOrigin: CGPoint, clampToScreen targetScreen: ScreenInfo? = nil, preferredSize: CGSize? = nil, focus: Bool = false) {
+    @discardableResult
+    func moveWindow(
+        _ window: WindowInfo,
+        toTopLeft targetOrigin: CGPoint,
+        clampToScreen targetScreen: ScreenInfo? = nil,
+        preferredSize: CGSize? = nil,
+        focus: Bool = false,
+        showErrorToast: Bool = true
+    ) -> WindowMoveResult {
         guard AXIsProcessTrusted() else {
-            showToast("需要先授予系统权限才能移动窗口")
+            let msg = "需要先授予系统权限才能移动窗口"
+            if showErrorToast { showToast(msg) }
             requestAccessibility()
-            return
+            return .failed(msg)
         }
 
-        guard let axWin = findAXWindow(for: window) else {
-            showToast("无法定位「\(window.appName)」的窗口（可能是全屏空间或系统弹窗）")
-            return
+        let appElem = AXUIElementCreateApplication(window.pid)
+        AXUIElementSetMessagingTimeout(appElem, 1.0)
+
+        let lookup = findAXWindow(for: window, appElem: appElem)
+        guard let axWin = lookup.element else {
+            let detail = lookup.errorCode.map { "AX=\($0)" } ?? "未找到匹配窗口"
+            log("moveWindow FAILED lookup app=\(window.appName) pid=\(window.pid) wid=\(window.id) detail=\(detail)")
+            let msg: String
+            if lookup.errorCode == AXError.apiDisabled.rawValue || lookup.errorCode == AXError.cannotComplete.rawValue {
+                msg = isMacOS27OrLater
+                    ? "无法控制「\(window.appName)」(\(detail))，请检查隐私授权是否覆盖所有 App"
+                    : "无法控制「\(window.appName)」(\(detail))，请确认辅助功能已启用"
+            } else {
+                msg = "无法定位「\(window.appName)」的窗口（\(detail)）"
+            }
+            if showErrorToast { showToast(msg) }
+            return .failed(msg)
         }
 
+        AXUIElementSetMessagingTimeout(axWin, 1.0)
+
+        // Check native fullscreen: exit first, then retry move after transition completes
+        if readBoolAttr(axWin, "AXFullScreen") == true {
+            log("moveWindow exiting AXFullScreen for app=\(window.appName) wid=\(window.id)")
+            AXUIElementSetAttributeValue(axWin, "AXFullScreen" as CFString, kCFBooleanFalse)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                guard let self else { return }
+                let retryRes = self.applyFrameToAXWindow(
+                    axWin: axWin,
+                    appElem: appElem,
+                    window: window,
+                    targetOrigin: targetOrigin,
+                    targetScreen: targetScreen,
+                    preferredSize: preferredSize,
+                    focus: focus
+                )
+                if case .failed(let reason) = retryRes, showErrorToast {
+                    self.showToast(reason)
+                }
+                self.refresh()
+            }
+            return .exitingFullscreen
+        }
+
+        // Unminimize if needed
+        if readBoolAttr(axWin, kAXMinimizedAttribute) == true {
+            AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+
+        let result = applyFrameToAXWindow(
+            axWin: axWin,
+            appElem: appElem,
+            window: window,
+            targetOrigin: targetOrigin,
+            targetScreen: targetScreen,
+            preferredSize: preferredSize,
+            focus: focus
+        )
+
+        if case .failed(let reason) = result, showErrorToast {
+            showToast(reason)
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+            self?.refresh()
+        }
+        return result
+    }
+
+    private func applyFrameToAXWindow(
+        axWin: AXUIElement,
+        appElem: AXUIElement,
+        window: WindowInfo,
+        targetOrigin: CGPoint,
+        targetScreen: ScreenInfo?,
+        preferredSize: CGSize?,
+        focus: Bool
+    ) -> WindowMoveResult {
+        // Critical fix for Electron / Chromium apps (Antigravity, Chrome, VS Code, Cursor, Slack, etc.):
+        // Temporarily disable AXEnhancedUserInterface while repositioning/resizing so Chromium does not
+        // intercept, animate back, or reject AXPosition/AXSize updates across displays.
+        let enhancedAttr = "AXEnhancedUserInterface" as CFString
+        let wasEnhanced = (readBoolAttr(appElem, "AXEnhancedUserInterface") == true)
+        if wasEnhanced {
+            AXUIElementSetAttributeValue(appElem, enhancedAttr, kCFBooleanFalse)
+        }
+        defer {
+            if wasEnhanced {
+                AXUIElementSetAttributeValue(appElem, enhancedAttr, kCFBooleanTrue)
+            }
+        }
+
+        let currentFrame = readAXFrame(axWin) ?? window.cgFrame
+        var finalSize = preferredSize ?? currentFrame.size
         var origin = targetOrigin
-        var size = preferredSize ?? window.cgFrame.size
 
         if let s = targetScreen {
             let vis = s.cgVisibleFrame
-            let maxW = max(240, vis.width)
-            let maxH = max(180, vis.height)
-            let clampedW = min(size.width, maxW)
-            let clampedH = min(size.height, maxH)
-            if clampedW != size.width || clampedH != size.height || preferredSize != nil {
-                size = CGSize(width: clampedW, height: clampedH)
-                if let sizeVal = AXValueCreate(.cgSize, &size) {
-                    AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sizeVal)
-                }
-            }
-            origin.x = min(max(origin.x, vis.minX), max(vis.minX, vis.maxX - size.width))
-            origin.y = min(max(origin.y, vis.minY), max(vis.minY, vis.maxY - size.height))
+            finalSize = CGSize(
+                width: min(max(240, finalSize.width), max(240, vis.width)),
+                height: min(max(180, finalSize.height), max(180, vis.height))
+            )
+            origin.x = min(max(origin.x, vis.minX), max(vis.minX, vis.maxX - finalSize.width))
+            origin.y = min(max(origin.y, vis.minY), max(vis.minY, vis.maxY - finalSize.height))
         }
 
-        if let posVal = AXValueCreate(.cgPoint, &origin) {
-            let err = AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, posVal)
-            if err != .success {
-                let fullAttr = "AXFullScreen" as CFString
-                AXUIElementSetAttributeValue(axWin, fullAttr, kCFBooleanFalse)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    var retryOrigin = origin
-                    if let retryPos = AXValueCreate(.cgPoint, &retryOrigin) {
-                        AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, retryPos)
+        // Step 1: ONLY shrink first if current window is larger than target screen's visible area.
+        // Never grow while still on a smaller source display (macOS clamps growth & breaks cross-screen moves).
+        if let s = targetScreen {
+            let vis = s.cgVisibleFrame
+            if currentFrame.width > vis.width || currentFrame.height > vis.height {
+                var preShrink = CGSize(
+                    width: min(currentFrame.width, vis.width),
+                    height: min(currentFrame.height, vis.height)
+                )
+                if let val = AXValueCreate(.cgSize, &preShrink) {
+                    _ = AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, val)
+                }
+            }
+        }
+
+        // Step 2: Set position to target display
+        var pos = origin
+        var posErr: AXError = .failure
+        if let posVal = AXValueCreate(.cgPoint, &pos) {
+            posErr = AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, posVal)
+        }
+
+        // Step 3: Set final size on target display
+        var sz = finalSize
+        var sizeErr: AXError = .success
+        if let sizeVal = AXValueCreate(.cgSize, &sz) {
+            sizeErr = AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sizeVal)
+        }
+
+        // Step 4: Set position a SECOND time after resize (cross-DPI / negative-X displays often clamp the 1st pass)
+        var pos2 = origin
+        if let posVal2 = AXValueCreate(.cgPoint, &pos2) {
+            let err2 = AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, posVal2)
+            if posErr != .success { posErr = err2 }
+        }
+
+        // Step 5: Verify if window actually landed on target screen; if stuck, perform 2-step safe-center bounce
+        if let s = targetScreen {
+            let afterFrame = readAXFrame(axWin)
+            let landedOnTarget = afterFrame.map { frame in
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                return s.cgFrame.contains(center)
+            } ?? false
+
+            if !landedOnTarget {
+                log("moveWindow 1st pass stuck app=\(window.appName) wid=\(window.id) posErr=\(posErr.rawValue) sizeErr=\(sizeErr.rawValue) target=\(origin) after=\(String(describing: afterFrame)) -> retrying safe-center bounce")
+
+                // Safe-center bounce: shrink comfortably inside target display, place at center, then expand
+                let vis = s.cgVisibleFrame
+                var safeSize = CGSize(
+                    width: min(finalSize.width, max(320, vis.width * 0.80)),
+                    height: min(finalSize.height, max(240, vis.height * 0.80))
+                )
+                var centerOrigin = CGPoint(
+                    x: vis.minX + max(0, (vis.width - safeSize.width) / 2),
+                    y: vis.minY + max(0, (vis.height - safeSize.height) / 2)
+                )
+
+                if let sv = AXValueCreate(.cgSize, &safeSize) {
+                    _ = AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sv)
+                }
+                if let pv = AXValueCreate(.cgPoint, &centerOrigin) {
+                    posErr = AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, pv)
+                }
+
+                // Re-apply final position & size after a brief settle for Electron/WindowServer
+                let retryFinalOrigin = origin
+                let retryFinalSize = finalSize
+                let appName = window.appName
+                let wid = window.id
+                let targetFrame = s.cgFrame
+                let targetShort = s.shortName
+                let shouldRestoreEnhanced = wasEnhanced
+
+                // Keep enhanced UI off briefly until async retry settles if needed
+                if shouldRestoreEnhanced {
+                    AXUIElementSetAttributeValue(appElem, enhancedAttr, kCFBooleanFalse)
+                }
+
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                    defer {
+                        if shouldRestoreEnhanced {
+                            AXUIElementSetAttributeValue(appElem, enhancedAttr, kCFBooleanTrue)
+                        }
+                    }
+                    var p = retryFinalOrigin
+                    if let pv = AXValueCreate(.cgPoint, &p) {
+                        _ = AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, pv)
+                    }
+                    var fz = retryFinalSize
+                    if let sv = AXValueCreate(.cgSize, &fz) {
+                        _ = AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sv)
+                    }
+                    var p2 = retryFinalOrigin
+                    if let pv2 = AXValueCreate(.cgPoint, &p2) {
+                        _ = AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, pv2)
+                    }
+
+                    if let self {
+                        let verified = self.readAXFrame(axWin)
+                        let ok = verified.map { targetFrame.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? false
+                        if !ok {
+                            self.log("moveWindow STILL stuck after bounce app=\(appName) wid=\(wid) posErr=\(posErr.rawValue) verified=\(String(describing: verified)) targetFrame=\(targetFrame)")
+                            let hint = posErr != .success ? "AX=\(posErr.rawValue)" : "被系统或应用限制"
+                            self.showToast("「\(appName)」未能移到 \(targetShort)（\(hint)）")
+                        } else {
+                            self.log("moveWindow bounce succeeded app=\(appName) wid=\(wid) verified=\(String(describing: verified))")
+                        }
+                        self.refresh()
                     }
                 }
+            } else {
+                log("moveWindow OK app=\(window.appName) wid=\(window.id) -> \(s.shortName) frame=\(String(describing: afterFrame))")
             }
         }
 
-        if let s = targetScreen {
-            let vis = s.cgVisibleFrame
-            var finalSize = CGSize(width: min(size.width, vis.width), height: min(size.height, vis.height))
-            if let sizeVal = AXValueCreate(.cgSize, &finalSize) {
-                AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sizeVal)
+        if posErr != .success && posErr != .attributeUnsupported {
+            let finalCheck = readAXFrame(axWin)
+            let actuallyMoved: Bool
+            if let s = targetScreen, let f = finalCheck {
+                actuallyMoved = s.cgFrame.contains(CGPoint(x: f.midX, y: f.midY))
+            } else {
+                actuallyMoved = false
+            }
+            if !actuallyMoved {
+                log("moveWindow ERROR app=\(window.appName) wid=\(window.id) posErr=\(posErr.rawValue)")
+                return .failed("无法移动「\(window.appName)」（AX=\(posErr.rawValue)）")
             }
         }
 
@@ -341,15 +599,12 @@ final class WindowStore: ObservableObject {
             NSRunningApplication(processIdentifier: window.pid)?.activate(options: [])
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            self?.refresh()
-        }
+        return .moved
     }
 
     func pullToMain(_ window: WindowInfo, cascadeIndex: Int = 0, focus: Bool = true) {
         guard let main = primaryScreen else { return }
-        moveWindow(window, toScreen: main, preserveRelative: false, cascadeIndex: cascadeIndex, focus: focus)
-        showToast("已将「\(window.appName)」移到 \(main.shortName)")
+        _ = moveWindow(window, toScreen: main, preserveRelative: false, cascadeIndex: cascadeIndex, focus: focus, showResultToast: true)
     }
 
     func moveAll(from source: ScreenInfo, to target: ScreenInfo) {
@@ -358,10 +613,21 @@ final class WindowStore: ObservableObject {
             showToast("「\(source.shortName)」当前没有窗口")
             return
         }
+        var okCount = 0
+        var failedApps: [String] = []
         for (idx, win) in targets.enumerated() {
-            moveWindow(win, toScreen: target, preserveRelative: true, cascadeIndex: idx, focus: idx == 0)
+            let res = moveWindow(win, toScreen: target, preserveRelative: true, cascadeIndex: idx, focus: idx == 0, showResultToast: false)
+            if res.isSuccess {
+                okCount += 1
+            } else {
+                failedApps.append(win.appName)
+            }
         }
-        showToast("已将 \(targets.count) 个窗口从 \(source.shortName) 移到 \(target.shortName)")
+        if failedApps.isEmpty {
+            showToast("已将 \(okCount) 个窗口从 \(source.shortName) 移到 \(target.shortName)")
+        } else {
+            showToast("已移动 \(okCount)/\(targets.count) 个窗口；失败：\(failedApps.joined(separator: "、"))")
+        }
     }
 
     func pullAllToMain() {
@@ -371,10 +637,21 @@ final class WindowStore: ObservableObject {
             showToast("副屏当前没有窗口")
             return
         }
+        var okCount = 0
+        var failedApps: [String] = []
         for (idx, win) in targets.enumerated() {
-            moveWindow(win, toScreen: main, preserveRelative: false, cascadeIndex: idx, focus: idx == 0)
+            let res = moveWindow(win, toScreen: main, preserveRelative: false, cascadeIndex: idx, focus: idx == 0, showResultToast: false)
+            if res.isSuccess {
+                okCount += 1
+            } else {
+                failedApps.append(win.appName)
+            }
         }
-        showToast("已将 \(targets.count) 个窗口拉回 \(main.shortName)")
+        if failedApps.isEmpty {
+            showToast("已将 \(okCount) 个窗口拉回 \(main.shortName)")
+        } else {
+            showToast("已拉回 \(okCount)/\(targets.count) 个窗口；失败：\(failedApps.joined(separator: "、"))")
+        }
     }
 
     func swapScreens(_ screenA: ScreenInfo, _ screenB: ScreenInfo) {
@@ -392,14 +669,30 @@ final class WindowStore: ObservableObject {
             return
         }
 
+        var movedA = 0
+        var movedB = 0
+        var failedApps: [String] = []
+
         for win in winsOnA {
-            moveWindow(win, toScreen: screenB, preserveRelative: true, focus: false)
+            if moveWindow(win, toScreen: screenB, preserveRelative: true, focus: false, showResultToast: false).isSuccess {
+                movedA += 1
+            } else {
+                failedApps.append(win.appName)
+            }
         }
         for win in winsOnB {
-            moveWindow(win, toScreen: screenA, preserveRelative: true, focus: false)
+            if moveWindow(win, toScreen: screenA, preserveRelative: true, focus: false, showResultToast: false).isSuccess {
+                movedB += 1
+            } else {
+                failedApps.append(win.appName)
+            }
         }
 
-        showToast("已互换 \(screenA.shortName) ↔ \(screenB.shortName)（\(winsOnA.count) ↔ \(winsOnB.count)）")
+        if failedApps.isEmpty {
+            showToast("已互换 \(screenA.shortName) ↔ \(screenB.shortName)（\(movedA) ↔ \(movedB)）")
+        } else {
+            showToast("互换完成（\(movedA) ↔ \(movedB)），未移动：\(failedApps.joined(separator: "、"))")
+        }
     }
 
     func focusWindow(_ window: WindowInfo) {
@@ -407,57 +700,138 @@ final class WindowStore: ObservableObject {
             NSRunningApplication(processIdentifier: window.pid)?.activate(options: [])
             return
         }
-        if let axWin = findAXWindow(for: window) {
+        let appElem = AXUIElementCreateApplication(window.pid)
+        AXUIElementSetMessagingTimeout(appElem, 1.0)
+        if let axWin = findAXWindow(for: window, appElem: appElem).element {
             AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
         }
         NSRunningApplication(processIdentifier: window.pid)?.activate(options: [])
     }
 
-    private func findAXWindow(for window: WindowInfo) -> AXUIElement? {
-        let appElem = AXUIElementCreateApplication(window.pid)
+    // MARK: - AX Lookup Helpers
+
+    private func findAXWindow(for window: WindowInfo, appElem: AXUIElement) -> (element: AXUIElement?, errorCode: Int32?) {
+        var candidates: [AXUIElement] = []
         var value: CFTypeRef?
-        let err = AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &value)
-        guard err == .success, let axWindows = value as? [AXUIElement] else {
-            return nil
+        var err = AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &value)
+
+        if err == .success, let list = value as? [AXUIElement] {
+            candidates.append(contentsOf: list)
+        }
+
+        // Electron / Chromium apps sometimes do not populate AXWindows until AXManualAccessibility is enabled
+        if candidates.isEmpty {
+            _ = AXUIElementSetAttributeValue(appElem, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            var retryVal: CFTypeRef?
+            let retryErr = AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &retryVal)
+            if retryErr == .success, let list = retryVal as? [AXUIElement] {
+                candidates.append(contentsOf: list)
+                err = .success
+            } else if err != .success {
+                err = retryErr
+            }
+        }
+
+        // Also include focusedWindow & mainWindow in case kAXWindowsAttribute omitted them
+        for extraAttr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            var extraRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appElem, extraAttr as CFString, &extraRef) == .success,
+               let ref = extraRef,
+               CFGetTypeID(ref) == AXUIElementGetTypeID() {
+                let elem = ref as! AXUIElement
+                candidates.append(elem)
+            }
+        }
+
+        guard !candidates.isEmpty else {
+            return (nil, err == .success ? nil : err.rawValue)
         }
 
         // 1. Exact CGWindowID match via _AXUIElementGetWindow
-        for candidate in axWindows {
+        for candidate in candidates {
             var wid: CGWindowID = 0
             if _AXUIElementGetWindow(candidate, &wid) == .success && wid == window.id {
-                return candidate
+                return (candidate, nil)
             }
         }
 
-        // 2. Fallback: exact title + closest frame
+        // 2. Fallback: exact title + closest frame (with sanity bound so we never grab an unrelated window)
         var best: AXUIElement?
         var bestScore = CGFloat.greatestFiniteMagnitude
-        for candidate in axWindows {
-            var posRef: CFTypeRef?
-            var sizeRef: CFTypeRef?
-            AXUIElementCopyAttributeValue(candidate, kAXPositionAttribute as CFString, &posRef)
-            AXUIElementCopyAttributeValue(candidate, kAXSizeAttribute as CFString, &sizeRef)
-            var pos = CGPoint.zero
-            var size = CGSize.zero
-            if let p = posRef, CFGetTypeID(p) == AXValueGetTypeID() {
-                AXValueGetValue(p as! AXValue, .cgPoint, &pos)
-            }
-            if let s = sizeRef, CFGetTypeID(s) == AXValueGetTypeID() {
-                AXValueGetValue(s as! AXValue, .cgSize, &size)
-            }
-            let dist = hypot(pos.x - window.cgFrame.minX, pos.y - window.cgFrame.minY)
-                + hypot(size.width - window.cgFrame.width, size.height - window.cgFrame.height)
+        var bestHasTitleMatch = false
+
+        for candidate in candidates {
+            let frame = readAXFrame(candidate) ?? .zero
+            let dist = hypot(frame.minX - window.cgFrame.minX, frame.minY - window.cgFrame.minY)
+                + hypot(frame.width - window.cgFrame.width, frame.height - window.cgFrame.height)
 
             var titleRef: CFTypeRef?
             AXUIElementCopyAttributeValue(candidate, kAXTitleAttribute as CFString, &titleRef)
             let axTitle = (titleRef as? String) ?? ""
-            let bonus: CGFloat = (!window.title.isEmpty && axTitle == window.title) ? -100 : 0
-            if dist + bonus < bestScore {
-                bestScore = dist + bonus
+            let titleMatches = !window.title.isEmpty && axTitle == window.title
+            let score = dist + (titleMatches ? -120 : 0)
+            if score < bestScore {
+                bestScore = score
                 best = candidate
+                bestHasTitleMatch = titleMatches
             }
         }
-        return best
+
+        if let chosen = best, (bestHasTitleMatch || bestScore < 600 || candidates.count == 1) {
+            return (chosen, nil)
+        }
+
+        return (nil, err == .success ? nil : err.rawValue)
+    }
+
+    private func readAXFrame(_ axWin: AXUIElement) -> CGRect? {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        let pErr = AXUIElementCopyAttributeValue(axWin, kAXPositionAttribute as CFString, &posRef)
+        let sErr = AXUIElementCopyAttributeValue(axWin, kAXSizeAttribute as CFString, &sizeRef)
+        guard pErr == .success, sErr == .success,
+              let p = posRef, CFGetTypeID(p) == AXValueGetTypeID(),
+              let s = sizeRef, CFGetTypeID(s) == AXValueGetTypeID() else {
+            return nil
+        }
+        var pos = CGPoint.zero
+        var size = CGSize.zero
+        AXValueGetValue(p as! AXValue, .cgPoint, &pos)
+        AXValueGetValue(s as! AXValue, .cgSize, &size)
+        return CGRect(origin: pos, size: size)
+    }
+
+    private func readBoolAttr(_ element: AXUIElement, _ attr: String) -> Bool? {
+        var ref: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(element, attr as CFString, &ref)
+        guard err == .success, let ref else { return nil }
+        if let b = ref as? Bool { return b }
+        if let n = ref as? NSNumber { return n.boolValue }
+        return nil
+    }
+
+    private func log(_ message: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let line = "\(formatter.string(from: Date())) \(message)\n"
+        let url = URL(fileURLWithPath: logPath)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = line.data(using: .utf8) {
+            if FileManager.default.fileExists(atPath: logPath) {
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: logPath),
+                   let size = attrs[.size] as? Int, size > 64_000 {
+                    try? data.write(to: url)
+                    return
+                }
+                if let handle = try? FileHandle(forWritingTo: url) {
+                    _ = try? handle.seekToEnd()
+                    try? handle.write(contentsOf: data)
+                    try? handle.close()
+                }
+            } else {
+                try? data.write(to: url)
+            }
+        }
     }
 
     // MARK: - Live Screen Thumbnails (ScreenCaptureKit)
@@ -467,15 +841,18 @@ final class WindowStore: ObservableObject {
         guard !screens.isEmpty else { return }
         isCapturing = true
 
+        let pidToExclude = ownPID
+
         Task {
             defer {
                 Task { @MainActor in self.isCapturing = false }
             }
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+                let ownSCWindows = content.windows.filter { $0.owningApplication?.processID == pidToExclude }
                 var newShots: [CGDirectDisplayID: NSImage] = [:]
                 for scDisplay in content.displays {
-                    let filter = SCContentFilter(display: scDisplay, excludingWindows: [])
+                    let filter = SCContentFilter(display: scDisplay, excludingWindows: ownSCWindows)
                     let config = SCStreamConfiguration()
                     let scale: CGFloat = 0.25
                     config.width = max(160, Int(CGFloat(scDisplay.width) * scale))
@@ -499,7 +876,7 @@ final class WindowStore: ObservableObject {
 
     func showToast(_ text: String) {
         lastActionMessage = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
             if self?.lastActionMessage == text {
                 self?.lastActionMessage = nil
             }
